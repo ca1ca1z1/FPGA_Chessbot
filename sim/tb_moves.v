@@ -1,11 +1,16 @@
 // tb_moves.v
-// Self-checking test for piece movement.
+// Self-checking test for piece movement through the top level.
 //
-// Part 1: move_checker alone, on random boards. Every from/to pair for both
-//         sides is compared against a separately written reference model.
-// Part 2: a short game played through the top level with the KEY buttons:
+// Part 1: move_checker alone, on random boards (castling and en passant
+//         switched off). Every from/to pair for both sides is compared against
+//         a separately written reference model of the piece rules.
+// Part 2: two short games played with the KEY buttons:
 //         cursor wrap, select / cancel, illegal attempts, moves, captures,
-//         capturing a king (game over) and reset.
+//         check ("CH" on HEX1 HEX0), checkmate ("nAtE", LEDs) and reset.
+// Part 3: positions loaded into the board registers, to check the promotion
+//         prompt ("P" + q/r/b/n, KEY3 next, KEY2 cancel, KEY1 confirm) and the
+//         result words "StAL", "dr50" and "drIn".
+// The full rules are tested in tb_rules.v.
 `timescale 1ns/1ps
 
 module tb_moves;
@@ -15,13 +20,13 @@ module tb_moves;
 
     reg  [3:0] keys = 4'b1111;
     wire [9:0] leds;
-    wire [6:0] hex2, hex3, hex4, hex5;
+    wire [6:0] hex0, hex1, hex2, hex3, hex4, hex5;
     reg        passed = 0;
 
     // Short debounce so a button press only needs a few clocks.
     chess #(.DEBOUNCE_BITS(2)) dut (
         .CLOCK_50(clk), .KEY(keys), .SW(10'd0), .LEDR(leds),
-        .HEX0(), .HEX1(), .HEX2(hex2), .HEX3(hex3), .HEX4(hex4), .HEX5(hex5)
+        .HEX0(hex0), .HEX1(hex1), .HEX2(hex2), .HEX3(hex3), .HEX4(hex4), .HEX5(hex5)
     );
 
     // Stand-alone move_checker for the random board test.
@@ -31,8 +36,17 @@ module tb_moves;
     wire         unit_legal;
     move_checker unit (
         .all_squares_flat(unit_board), .from_square(unit_from), .to_square(unit_to),
-        .side_to_move(unit_side), .move_legal(unit_legal)
+        .side_to_move(unit_side),
+        .castling_rights(4'b0000), .castle_kingside_safe(1'b0), .castle_queenside_safe(1'b0),
+        .en_passant_available(1'b0), .en_passant_file(3'd0),
+        .pseudo_legal(unit_legal), .is_castle(), .is_en_passant()
     );
+
+    // 7-segment patterns, {g,f,e,d,c,b,a}, 0 = lit.
+    localparam [6:0] SEG_BLANK = 7'b1111111, SEG_A = 7'b0001000, SEG_b = 7'b0000011, SEG_C = 7'b1000110,
+                     SEG_d = 7'b0100001, SEG_E = 7'b0000110, SEG_H = 7'b0001001, SEG_I = 7'b1001111,
+                     SEG_L = 7'b1000111, SEG_n = 7'b0101011, SEG_P = 7'b0001100, SEG_q = 7'b0011000,
+                     SEG_r = 7'b0101111, SEG_S = 7'b0010010, SEG_t = 7'b0000111, SEG_0 = 7'b1000000;
 
     task check;
         input ok; input [511:0] message;
@@ -112,8 +126,54 @@ module tb_moves;
         end
     endtask
 
-    task confirm;                             // KEY[1], then wait for the 64-clock target scan
-        begin press(1); repeat (80) @(negedge clk); end
+    task wait_ready;                          // until the game has finished checking moves
+        begin
+            @(negedge clk);
+            while (dut.game.busy) @(negedge clk);
+        end
+    endtask
+
+    task confirm;                             // KEY[1], then wait for the move checks to finish
+        begin wait_ready; press(1); wait_ready; end
+    endtask
+
+    task reset_game;                          // press and release KEY[0]
+        begin
+            @(negedge clk); keys[0] = 0; repeat (3) @(negedge clk); keys[0] = 1;
+            @(negedge dut.board_reset);
+            wait_ready;
+        end
+    endtask
+
+    // Press KEY[0] and load a position into the board registers right after the
+    // reset ends, before chess_game looks at the board. Same layout as tb_rules:
+    // 64 characters, rank 8 first, "KQRBNP" white, "kqrbnp" black, "." empty.
+    reg [3:0] loaded_piece;
+    task load_position;
+        input [8*64-1:0] layout;
+        input            side;
+        input integer    half;
+        integer k;
+        reg [7:0] ch;
+        begin
+            @(negedge clk); keys[0] = 0; repeat (3) @(negedge clk); keys[0] = 1;
+            @(negedge dut.board_reset); @(negedge clk);
+            for (k = 0; k < 64; k = k + 1) begin
+                ch = layout[8*(63-k) +: 8];
+                case (ch)
+                    "P": loaded_piece = 4'h1; "N": loaded_piece = 4'h2; "B": loaded_piece = 4'h3;
+                    "R": loaded_piece = 4'h4; "Q": loaded_piece = 4'h5; "K": loaded_piece = 4'h6;
+                    "p": loaded_piece = 4'h9; "n": loaded_piece = 4'hA; "b": loaded_piece = 4'hB;
+                    "r": loaded_piece = 4'hC; "q": loaded_piece = 4'hD; "k": loaded_piece = 4'hE;
+                    default: loaded_piece = 4'h0;
+                endcase
+                dut.board.board_squares[(7 - k/8) * 8 + k % 8] = loaded_piece;
+            end
+            dut.board.side_to_move    = side;
+            dut.board.castling_rights = 4'b0000;
+            dut.board.halfmove_clock  = half;
+            wait_ready;
+        end
     endtask
 
     task move_cursor_to;                      // only right / up exist, so wrap around
@@ -143,7 +203,8 @@ module tb_moves;
             move_cursor_to(from_sq);
             confirm;
             check(dut.piece_selected === 1'b1 && dut.selected_square === from_sq, "piece selected");
-            check_legal_targets;
+            // The basic model knows nothing about check, so only compare when not in check.
+            if (!dut.game.in_check) check_legal_targets;
             move_cursor_to(to_sq);
             check(leds[6] === 1'b1, "move_legal is 1 on a legal destination");
             confirm;
@@ -186,9 +247,10 @@ module tb_moves;
         $display("Part 1 done: 60 random boards, every from/to pair, both sides");
 
         // ================= Part 2: play through the top level =================
-        @(negedge clk); keys[0] = 0; repeat (3) @(negedge clk); keys[0] = 1; repeat (4) @(negedge clk);
+        reset_game;
         check(dut.cursor_square === 6'd0 && dut.piece_selected === 1'b0 && dut.game_over === 1'b0, "state after reset");
         check(leds === 10'b0000000100, "LEDs after reset: white rook under the cursor on a1");
+        check(hex1 === SEG_BLANK && hex0 === SEG_BLANK, "HEX1 HEX0 blank at the start");
 
         // Cursor wrap-around.
         repeat (7) press(3);
@@ -217,7 +279,7 @@ module tb_moves;
         // e2 pawn: exactly e3 and e4.
         move_cursor_to(6'd12);
         check(hex5 === 7'b0000110 && hex4 === 7'b0100100, "HEX5 HEX4 show E2");
-        check(hex3 === 7'b1111111 && hex2 === 7'b1111111, "HEX3 HEX2 blank with nothing selected");
+        check(hex3 === SEG_BLANK && hex2 === SEG_BLANK, "HEX3 HEX2 blank with nothing selected");
         confirm;
         check(dut.legal_targets === ((64'd1 << 20) | (64'd1 << 28)), "e2 pawn may go to e3 and e4 only");
         check(hex3 === 7'b0000110 && hex2 === 7'b0100100, "HEX3 HEX2 show the selected square E2");
@@ -240,6 +302,24 @@ module tb_moves;
         move_cursor_to(6'd1); confirm;
         check(dut.piece_selected === 1'b0, "white piece cannot be selected on black's turn");
 
+        // Game 1: check. 1... f6 2. Qh5+
+        play(6'd53, 6'd45);                                   // 1... f6
+        play(6'd3, 6'd39);                                    // 2. Qh5+
+        check(dut.game.in_check === 1'b1, "black is in check");
+        check(hex1 === SEG_C && hex0 === SEG_H, "HEX1 HEX0 show CH");
+        move_cursor_to(6'd48); confirm;                       // a7 pawn: cannot stop the check
+        check(dut.piece_selected === 1'b1 && dut.legal_targets === 64'd0, "a7 pawn has no legal move while in check");
+        confirm;
+        move_cursor_to(6'd54); confirm;                       // g7 pawn: only g6 blocks
+        check(dut.legal_targets === (64'd1 << 46), "g7 pawn may only block on g6");
+        confirm;
+        play(6'd54, 6'd46);                                   // 2... g6
+        check(dut.game.in_check === 1'b0 && hex1 === SEG_BLANK && hex0 === SEG_BLANK, "check is over");
+
+        // Game 2: 1. e4 d5 2. exd5 Qxd5 3. Ke2 Qe4#
+        reset_game;
+        check(dut.game_over === 1'b0 && dut.side_to_move === 1'b0 && dut.cursor_square === 6'd0, "reset clears the game state");
+        play(6'd12, 6'd28);                                   // 1. e4
         play(6'd51, 6'd35);                                   // 1... d5
         play(6'd28, 6'd35);                                   // 2. exd5  (pawn captures diagonally)
         check(square(6'd35) === 4'h1, "white pawn captured on d5");
@@ -248,27 +328,60 @@ module tb_moves;
         check(square(6'd35) === 4'hD, "black queen captured on d5");
         play(6'd4, 6'd12);                                    // 3. Ke2
         check(dut.halfmove_clock === 8'd1, "halfmove clock counts a quiet move");
-        play(6'd35, 6'd28);                                   // 3... Qe4
-        check(dut.halfmove_clock === 8'd2, "halfmove clock counts a second quiet move");
-        play(6'd8, 6'd16);                                    // 4. a3
-        check(dut.halfmove_clock === 8'd0, "halfmove clock is 0 after a pawn move");
         check(dut.game_over === 1'b0, "game still running");
-        play(6'd28, 6'd12);                                   // 4... Qxe2, capturing the king
-        check(dut.game_over === 1'b1 && dut.winner === 1'b1, "black wins by capturing the king");
+        play(6'd35, 6'd28);                                   // 3... Qe4#  (the king is boxed in by its own pieces)
+        check(dut.halfmove_clock === 8'd2, "halfmove clock counts a second quiet move");
+        check(dut.game_over === 1'b1 && dut.winner === 1'b1 && dut.game.game_result === 3'd1, "checkmate, black wins");
         check(leds[7] === 1'b1 && leds[8] === 1'b1, "LEDs show game over and black as winner");
+        check(hex3 === SEG_n && hex2 === SEG_A && hex1 === SEG_t && hex0 === SEG_E, "HEX3-HEX0 show nAtE");
 
         // Nothing can be selected after the game ended.
         move_cursor_to(6'd16); confirm;
         check(dut.piece_selected === 1'b0, "no selection after game over");
 
         // KEY[0] starts a new game.
-        @(negedge clk); keys[0] = 0; repeat (3) @(negedge clk); keys[0] = 1; repeat (4) @(negedge clk);
+        reset_game;
         check(dut.game_over === 1'b0 && dut.side_to_move === 1'b0 && dut.cursor_square === 6'd0, "reset clears the game state");
         check(square(6'd12) === 4'h1 && square(6'd28) === 4'h0 && square(6'd4) === 4'h6 && square(6'd59) === 4'hD,
               "reset restores the starting position");
+        check(hex3 === SEG_BLANK && hex0 === SEG_BLANK, "result word cleared by reset");
+        $display("Part 2 done: two games with the buttons, check and checkmate");
+
+        // ================= Part 3: promotion prompt and result words =================
+        load_position({".......k", "P.......", "........", "........",
+                       "........", "........", "........", "....K..."}, 0, 0);
+        move_cursor_to(6'd48); confirm;                       // a7 pawn
+        move_cursor_to(6'd56); confirm;                       // a8: promotion prompt
+        check(dut.game.promotion_pending === 1'b1, "promotion pending");
+        check(hex1 === SEG_P && hex0 === SEG_q, "prompt shows P q");
+        press(3); check(hex0 === SEG_r, "KEY3: rook");
+        press(3); check(hex0 === SEG_b, "KEY3: bishop");
+        press(3); check(hex0 === SEG_n, "KEY3: knight");
+        press(3); check(hex0 === SEG_q, "KEY3: back to queen");
+        check(dut.cursor_square === 6'd56, "cursor does not move during the prompt");
+        press(2);                                             // KEY2 cancels
+        check(dut.game.promotion_pending === 1'b0 && hex1 === SEG_BLANK && square(6'd48) === 4'h1 &&
+              dut.piece_selected === 1'b1, "KEY2 cancels, the pawn stays selected");
+        confirm;                                              // still on a8: prompt again
+        check(hex1 === SEG_P && hex0 === SEG_q, "prompt starts at queen again");
+        press(3);                                             // rook
+        confirm;
+        check(square(6'd56) === 4'h4 && square(6'd48) === 4'h0, "a8 is a white rook");
+        check(hex1 === SEG_C && hex0 === SEG_H, "the new rook gives check");
+
+        load_position({"k.......", "..Q.....", ".K......", "........",
+                       "........", "........", "........", "........"}, 1, 0);
+        check(hex3 === SEG_S && hex2 === SEG_t && hex1 === SEG_A && hex0 === SEG_L, "stalemate shows StAL");
+        check(leds[7] === 1'b1 && leds[8] === 1'b0, "game over, no winner");
+        load_position({"....k...", "........", "........", "........",
+                       "........", "........", "........", "....K..R"}, 0, 100);
+        check(hex3 === SEG_d && hex2 === SEG_r && hex1 === SEG_S && hex0 === SEG_0, "50-move rule shows dr50");
+        load_position({"....k...", "........", "........", "........",
+                       "........", "........", "........", "....K..."}, 0, 0);
+        check(hex3 === SEG_d && hex2 === SEG_r && hex1 === SEG_I && hex0 === SEG_n, "insufficient material shows drIn");
 
         passed = 1;
-        $display("PASS tb_moves: move rules, selection, captures, king capture and reset");
+        $display("PASS tb_moves: buttons, displays, check, checkmate, promotion prompt and result words");
         $finish;
     end
 

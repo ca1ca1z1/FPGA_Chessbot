@@ -7,16 +7,20 @@
 //   KEY[2]     move the cursor one row up (row 8 wraps back to row 1)
 //   KEY[1]     confirm: select a piece / move it to the cursor / cancel on the same square
 //   KEY[0]     reset the board (pressed = reset)
+//   promotion: KEY[3] next piece (queen, rook, bishop, knight), KEY[1] confirm, KEY[2] cancel the move
 //
 //display:
 //   HEX5 HEX4  cursor square, for example "E2"
 //   HEX3 HEX2  selected square (blank when nothing is selected)
+//   HEX1 HEX0  "CH" = side to move is in check, "P" + q/r/b/n = choosing the promotion piece
+//   HEX3-HEX0  after the game ends: "nAtE" checkmate, "StAL" stalemate,
+//              "dr50" draw by the 50-move rule, "drIn" draw by insufficient material
 //   LEDR[3:0]  piece on the cursor square: {colour, type}
 //   LEDR[4]    reset is active
 //   LEDR[5]    a piece is selected
 //   LEDR[6]    the selected piece may move to the cursor square
 //   LEDR[7]    game over
-//   LEDR[8]    winner (0 = white, 1 = black), valid when LEDR[7] is on
+//   LEDR[8]    winner (0 = white, 1 = black), valid after checkmate
 //   LEDR[9]    side to move (0 = white)
 module chess #(
     parameter DEBOUNCE_BITS = 20   // made small in simulation so button presses are quick
@@ -44,6 +48,8 @@ module chess #(
     wire [255:0] all_squares_flat;
     wire         side_to_move;
     wire [3:0]   castling_rights;
+    wire         en_passant_available;
+    wire [2:0]   en_passant_file;
     wire [7:0]   halfmove_clock;
 
     wire         write_square_enable;
@@ -62,8 +68,12 @@ module chess #(
     wire [5:0]   selected_square;
     wire         move_legal;
     wire [63:0]  legal_targets;
+    wire         in_check;
+    wire         promotion_pending;
+    wire [1:0]   promotion_choice;
     wire         game_over;
     wire         winner;
+    wire [2:0]   game_result;
 
     wire [3:0]   piece_on_cursor_square;
 
@@ -88,8 +98,8 @@ module chess #(
         .all_squares_flat(all_squares_flat),
         .side_to_move(side_to_move),
         .castling_rights(castling_rights),
-        .en_passant_available(),
-        .en_passant_file(),
+        .en_passant_available(en_passant_available),
+        .en_passant_file(en_passant_file),
         .halfmove_clock(halfmove_clock)
     );
 
@@ -104,6 +114,8 @@ module chess #(
         .all_squares_flat(all_squares_flat),
         .side_to_move(side_to_move),
         .castling_rights(castling_rights),
+        .en_passant_available(en_passant_available),
+        .en_passant_file(en_passant_file),
         .halfmove_clock(halfmove_clock),
 
         .write_square_enable(write_square_enable),
@@ -121,8 +133,13 @@ module chess #(
         .selected_square(selected_square),
         .move_legal(move_legal),
         .legal_targets(legal_targets),
+        .in_check(in_check),
+        .promotion_pending(promotion_pending),
+        .promotion_choice(promotion_choice),
         .game_over(game_over),
-        .winner(winner)
+        .winner(winner),
+        .game_result(game_result),
+        .busy()
     );
 
     assign LEDR[3:0] = piece_on_cursor_square;
@@ -170,11 +187,62 @@ module chess #(
         end
     endfunction
 
+    // Letters that the 7-segment displays can show.
+    localparam [6:0] SEGMENTS_A = 7'b0001000;
+    localparam [6:0] SEGMENTS_b = 7'b0000011;
+    localparam [6:0] SEGMENTS_C = 7'b1000110;
+    localparam [6:0] SEGMENTS_d = 7'b0100001;
+    localparam [6:0] SEGMENTS_E = 7'b0000110;
+    localparam [6:0] SEGMENTS_H = 7'b0001001;
+    localparam [6:0] SEGMENTS_I = 7'b1001111;   // left segments, so it does not look like a 1
+    localparam [6:0] SEGMENTS_L = 7'b1000111;
+    localparam [6:0] SEGMENTS_n = 7'b0101011;
+    localparam [6:0] SEGMENTS_P = 7'b0001100;
+    localparam [6:0] SEGMENTS_q = 7'b0011000;
+    localparam [6:0] SEGMENTS_r = 7'b0101111;
+    localparam [6:0] SEGMENTS_S = 7'b0010010;   // also the digit 5
+    localparam [6:0] SEGMENTS_t = 7'b0000111;
+    localparam [6:0] SEGMENTS_0 = 7'b1000000;
+
+    // Same codes as chess_game.
+    localparam [2:0] RESULT_CHECKMATE    = 3'd1;
+    localparam [2:0] RESULT_STALEMATE    = 3'd2;
+    localparam [2:0] RESULT_FIFTY_MOVES  = 3'd3;
+
+    // Promotion piece letter: 0 queen, 1 rook, 2 bishop, 3 knight.
+    reg [6:0] promotion_letter;
+    always @(*) begin
+        case (promotion_choice)
+            2'd0:    promotion_letter = SEGMENTS_q;
+            2'd1:    promotion_letter = SEGMENTS_r;
+            2'd2:    promotion_letter = SEGMENTS_b;
+            default: promotion_letter = SEGMENTS_n;
+        endcase
+    end
+
+    // Four-letter result word on HEX3..HEX0 once the game is over.
+    reg [27:0] result_word;
+    always @(*) begin
+        case (game_result)
+            RESULT_CHECKMATE:   result_word = {SEGMENTS_n, SEGMENTS_A, SEGMENTS_t, SEGMENTS_E};   // "nAtE"
+            RESULT_STALEMATE:   result_word = {SEGMENTS_S, SEGMENTS_t, SEGMENTS_A, SEGMENTS_L};   // "StAL"
+            RESULT_FIFTY_MOVES: result_word = {SEGMENTS_d, SEGMENTS_r, SEGMENTS_S, SEGMENTS_0};   // "dr50"
+            default:            result_word = {SEGMENTS_d, SEGMENTS_r, SEGMENTS_I, SEGMENTS_n};   // "drIn"
+        endcase
+    end
+
+    // Two-letter status on HEX1 HEX0 while the game is running.
+    wire [13:0] status_word = promotion_pending ? {SEGMENTS_P, promotion_letter} :
+                              in_check          ? {SEGMENTS_C, SEGMENTS_H} :
+                                                  {SEGMENTS_BLANK, SEGMENTS_BLANK};
+
     assign HEX5 = file_letter_segments(cursor_square[2:0]);
     assign HEX4 = rank_digit_segments(cursor_square[5:3]);
-    assign HEX3 = piece_selected ? file_letter_segments(selected_square[2:0]) : SEGMENTS_BLANK;
-    assign HEX2 = piece_selected ? rank_digit_segments(selected_square[5:3])  : SEGMENTS_BLANK;
-    assign HEX1 = SEGMENTS_BLANK;
-    assign HEX0 = SEGMENTS_BLANK;
+    assign HEX3 = game_over      ? result_word[27:21] :
+                  piece_selected ? file_letter_segments(selected_square[2:0]) : SEGMENTS_BLANK;
+    assign HEX2 = game_over      ? result_word[20:14] :
+                  piece_selected ? rank_digit_segments(selected_square[5:3])  : SEGMENTS_BLANK;
+    assign HEX1 = game_over      ? result_word[13:7]  : status_word[13:7];
+    assign HEX0 = game_over      ? result_word[6:0]   : status_word[6:0];
 
 endmodule

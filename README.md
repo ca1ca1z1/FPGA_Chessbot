@@ -1,3 +1,38 @@
+# v1.1.3
+
+Full chess rules: castling, en passant, promotion with a choice of piece, king safety, check, checkmate, stalemate, the 50-move rule and insufficient material.
+
+- **Castling:** select the king and confirm on the square two columns away (g1/c1 or g8/c8); the rook moves by itself.
+- **En passant:** select the pawn and confirm on the empty square behind the enemy pawn; the captured pawn is removed.
+
+### Choosing the Promotion Piece
+
+When a pawn is moved to the last row, the move is not made yet. HEX1 shows `P` and HEX0 shows the piece that will be chosen, starting with the queen:
+
+| Button | Action |
+|---|---|
+| KEY[3] | next piece: `q` queen → `r` rook → `b` bishop → `n` knight → `q` queen |
+| KEY[1] | make the move with the piece shown |
+| KEY[2] | cancel the move; the pawn stays selected |
+
+The cursor does not move while the prompt is shown.
+
+## Display
+
+- **HEX5 HEX4:** cursor square, for example `E2`.
+- **HEX3 HEX2:** selected square, blank when nothing is selected.
+- **HEX1 HEX0:** `CH` when the side to move is in check; `P` + `q`/`r`/`b`/`n` while choosing a promotion piece.
+- **HEX3–HEX0 after the game ends:**
+
+| Word | Result |
+|---|---|
+| `nAtE` | checkmate; LEDR[8] shows the winner |
+| `StAL` | stalemate (draw) |
+| `dr50` | draw by the 50-move rule |
+| `drIn` | draw by insufficient material |
+
+- **LEDR[3:0]:** piece on the cursor square. **LEDR[4]:** reset active. **LEDR[5]:** piece selected. **LEDR[6]:** `move_legal`. **LEDR[7]:** game over. **LEDR[8]:** winner (0 white, 1 black), only after checkmate. **LEDR[9]:** side to move.
+
 # v1.1.2
 
 - Added Milestone1.pdf.
