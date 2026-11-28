@@ -1,3 +1,13 @@
+// move_validator.v
+// Full legality check for one move per clock, in a two-stage pipeline:
+//   stage 1: move_checker (piece rules) and apply_move (the position after the move),
+//            both registered
+//   stage 2: attack_map on the position after the move: the mover's king must not be attacked
+//
+// The result comes out one clock after the move goes in. Besides "legal", the
+// validator also gives the whole position after the move (out_squares_flat and
+// the out_* game info), so a search can use it as the child position.
+
 module move_validator (
     input  wire         clock,
 
@@ -9,25 +19,33 @@ module move_validator (
     input  wire         castle_queenside_safe,
     input  wire         en_passant_available,
     input  wire [2:0]   en_passant_file,
+    input  wire [7:0]   halfmove_clock,
 
     // Move to check.
     input  wire         in_valid,
     input  wire [5:0]   from_square,
     input  wire [5:0]   to_square,
+    input  wire [1:0]   promotion_choice,   // 0 queen, 1 rook, 2 bishop, 3 knight; does not change legality
 
     // Result, one clock later.
     output reg          out_valid,
     output reg  [5:0]   out_from_square,
     output reg  [5:0]   out_to_square,
-    output wire         out_legal
+    output wire         out_legal,
+
+    // Position after the move (only meaningful when out_legal = 1).
+    output reg  [255:0] out_squares_flat,
+    output reg          out_side_to_move,
+    output reg  [3:0]   out_castling_rights,
+    output reg          out_en_passant_available,
+    output reg  [2:0]   out_en_passant_file,
+    output reg  [7:0]   out_halfmove_clock
 );
 
-    localparam [2:0] PIECE_EMPTY = 3'd0;
-    localparam [2:0] PIECE_ROOK  = 3'd4;
-    localparam [2:0] PIECE_KING  = 3'd6;
+    localparam [2:0] PIECE_KING = 3'd6;
 
     // ---------------- Stage 1 ----------------
-    wire pseudo_legal, is_castle, is_en_passant;
+    wire pseudo_legal;
 
     move_checker rules (
         .all_squares_flat(all_squares_flat),
@@ -40,62 +58,66 @@ module move_validator (
         .en_passant_available(en_passant_available),
         .en_passant_file(en_passant_file),
         .pseudo_legal(pseudo_legal),
-        .is_castle(is_castle),
-        .is_en_passant(is_en_passant)
+        .is_castle(),
+        .is_en_passant()
     );
 
-    wire [3:0] moving_piece = all_squares_flat[4*from_square +: 4];
+    wire [255:0] squares_after;
+    wire         side_after;
+    wire [3:0]   castling_after;
+    wire         en_passant_available_after;
+    wire [2:0]   en_passant_file_after;
+    wire [7:0]   halfmove_after;
 
-    // En passant: the captured pawn stands beside the "from" square, in the "to" column.
-    wire [5:0] en_passant_victim = {from_square[5:3], to_square[2:0]};
+    apply_move make_move (
+        .all_squares_flat(all_squares_flat),
+        .side_to_move(side_to_move),
+        .castling_rights(castling_rights),
+        .halfmove_clock(halfmove_clock),
+        .from_square(from_square),
+        .to_square(to_square),
+        .promotion_choice(promotion_choice),
+        .new_squares_flat(squares_after),
+        .new_side_to_move(side_after),
+        .new_castling_rights(castling_after),
+        .new_en_passant_available(en_passant_available_after),
+        .new_en_passant_file(en_passant_file_after),
+        .new_halfmove_clock(halfmove_after)
+    );
 
-    // Castling: kingside rook h -> f, queenside rook a -> d (same row as the king).
-    wire       castle_kingside = (to_square[2:0] == 3'd6);
-    wire [5:0] rook_from = castle_kingside ? {from_square[5:3], 3'd7} : {from_square[5:3], 3'd0};
-    wire [5:0] rook_to   = castle_kingside ? {from_square[5:3], 3'd5} : {from_square[5:3], 3'd3};
-
-    wire [255:0] board_after;
-    genvar square_number;
-    generate
-        for (square_number = 0; square_number < 64; square_number = square_number + 1) begin : make_move
-            wire [3:0] piece_before = all_squares_flat[4*square_number +: 4];
-            assign board_after[4*square_number +: 4] =
-                (square_number == to_square)                       ? moving_piece :
-                (square_number == from_square)                     ? 4'd0 :
-                (is_en_passant && square_number == en_passant_victim) ? 4'd0 :
-                (is_castle && square_number == rook_from)          ? 4'd0 :
-                (is_castle && square_number == rook_to)            ? {moving_piece[3], PIECE_ROOK} :
-                piece_before;
-        end
-    endgenerate
-
-    reg [255:0] board_after_reg;
-    reg         pseudo_legal_reg;
-    reg         mover_color_reg;
+    reg pseudo_legal_reg;
 
     always @(posedge clock) begin
-        out_valid        <= in_valid;
-        out_from_square  <= from_square;
-        out_to_square    <= to_square;
-        board_after_reg  <= board_after;
-        pseudo_legal_reg <= pseudo_legal;
-        mover_color_reg  <= side_to_move;
+        out_valid                <= in_valid;
+        out_from_square          <= from_square;
+        out_to_square            <= to_square;
+        pseudo_legal_reg         <= pseudo_legal;
+        out_squares_flat         <= squares_after;
+        out_side_to_move         <= side_after;
+        out_castling_rights      <= castling_after;
+        out_en_passant_available <= en_passant_available_after;
+        out_en_passant_file      <= en_passant_file_after;
+        out_halfmove_clock       <= halfmove_after;
     end
 
     // ---------------- Stage 2 ----------------
+    // The mover is the side NOT to move after the move.
+    wire mover_color = ~out_side_to_move;
+
     wire [63:0] opponent_attacks;
     attack_map opponent (
-        .all_squares_flat(board_after_reg),
-        .by_color(~mover_color_reg),
+        .all_squares_flat(out_squares_flat),
+        .by_color(out_side_to_move),
         .attacked(opponent_attacks)
     );
 
     // Where is the mover's king after the move?
     wire [63:0] own_king_after;
+    genvar square_number;
     generate
         for (square_number = 0; square_number < 64; square_number = square_number + 1) begin : find_king
             assign own_king_after[square_number] =
-                (board_after_reg[4*square_number +: 4] == {mover_color_reg, PIECE_KING});
+                (out_squares_flat[4*square_number +: 4] == {mover_color, PIECE_KING});
         end
     endgenerate
 

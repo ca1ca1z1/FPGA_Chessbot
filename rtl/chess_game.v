@@ -37,7 +37,27 @@ module chess_game (
     output reg          game_over,
     output reg          winner,             // 0 = white, 1 = black; only meaningful after checkmate
     output reg  [2:0]   game_result,        // see RESULT_* below
-    output wire         busy                // 1 = checking moves or writing a move, buttons except cursor are ignored
+    output wire         busy,               // 1 = checking moves, writing a move or waiting for the bot;
+                                            //     buttons except the cursor are ignored
+
+    // Game mode, chosen after every reset.
+    output wire         mode_selecting,     // 1 = waiting for the player to choose the mode
+    output reg  [1:0]   game_mode,          // see MODE_* below
+
+    // Last move made (for the displays: shows the bot's reply).
+    output reg  [5:0]   last_move_from,
+    output reg  [5:0]   last_move_to,
+    output reg          last_move_by_bot,   // 1 = the last move was made by the bot
+
+    // Handshake with chess_bot. The board does not change while the bot thinks.
+    output reg          bot_start,          // 1-clock pulse: find a move for the side to move
+    output wire         bot_thinking,       // 1 = waiting for the bot or checking its move
+    output reg          bot_error,          // 1 = the bot gave no move or an illegal one; a person must move for it
+    input  wire         bot_done,           // 1-clock pulse from the bot, with the move below
+    input  wire         bot_move_found,
+    input  wire [5:0]   bot_move_from,
+    input  wire [5:0]   bot_move_to,
+    input  wire [1:0]   bot_move_promotion  // 0 queen, 1 rook, 2 bishop, 3 knight
 );
 
     localparam [2:0] PIECE_EMPTY  = 3'd0;
@@ -63,6 +83,15 @@ module chess_game (
     localparam [3:0] STATE_SEARCH      = 4'd6;   // looking for any legal move of the side to move
     localparam [3:0] STATE_SEARCH_LAST = 4'd7;   // collecting the last result of the search
     localparam [3:0] STATE_DECIDE      = 4'd8;   // checkmate / stalemate / draw?
+    localparam [3:0] STATE_SETUP       = 4'd9;   // choosing PVP / PVE after reset
+    localparam [3:0] STATE_BOT_THINK   = 4'd10;  // waiting for chess_bot
+    localparam [3:0] STATE_BOT_CHECK   = 4'd11;  // giving the bot's move to move_validator
+    localparam [3:0] STATE_BOT_VERIFY  = 4'd12;  // reading the validator's answer
+
+    // Game modes.
+    localparam [1:0] MODE_PVP         = 2'd0;   // two players
+    localparam [1:0] MODE_HUMAN_WHITE = 2'd1;   // player is white and moves first, the bot is black
+    localparam [1:0] MODE_HUMAN_BLACK = 2'd2;   // player is black, the bot is white and moves first
 
     reg [3:0] state;
     reg [1:0] move_step;          // STATE_MOVE step 0-3
@@ -74,68 +103,30 @@ module chess_game (
     reg [5:0] move_to;            // destination of the move in progress (from = selected_square)
     reg [3:0] moving_piece;
     reg [3:0] captured_piece;     // what stood on the destination (empty for en passant)
+    reg       bot_moving;         // the move in progress comes from the bot
 
-    // Position analysis, recalculated every clock from the board.
-    wire [63:0] opponent_attacks;
-    attack_map position_attacks (
+    // Position analysis, recalculated every clock from the board (registered).
+    wire position_in_check;
+    wire castle_kingside_safe;
+    wire castle_queenside_safe;
+    wire insufficient_material;
+
+    position_info analysis (
+        .clock(clock),
         .all_squares_flat(all_squares_flat),
-        .by_color(~side_to_move),
-        .attacked(opponent_attacks)
+        .side_to_move(side_to_move),
+        .in_check(position_in_check),
+        .castle_kingside_safe(castle_kingside_safe),
+        .castle_queenside_safe(castle_queenside_safe),
+        .insufficient_material(insufficient_material)
     );
 
-    wire [63:0] own_king;
-    wire [63:0] pawn_rook_or_queen;   // any of these on the board: mate is still possible
-    wire [63:0] knights;
-    wire [63:0] bishops_on_light;
-    wire [63:0] bishops_on_dark;
-    genvar square_number;
-    generate
-        for (square_number = 0; square_number < 64; square_number = square_number + 1) begin : classify_square
-            localparam LIGHT_SQUARE = ((square_number / 8 + square_number % 8) % 2) == 1;   // a1 is dark
-            wire [2:0] piece_type  = all_squares_flat[4*square_number +: 3];
-            wire       piece_color = all_squares_flat[4*square_number + 3];
-            assign own_king[square_number]           = (piece_type == PIECE_KING) && (piece_color == side_to_move);
-            assign pawn_rook_or_queen[square_number] = (piece_type == PIECE_PAWN) || (piece_type == PIECE_ROOK)
-                                                       || (piece_type == PIECE_QUEEN);
-            assign knights[square_number]            = (piece_type == PIECE_KNIGHT);
-            assign bishops_on_light[square_number]   = (piece_type == PIECE_BISHOP) &&  LIGHT_SQUARE;
-            assign bishops_on_dark[square_number]    = (piece_type == PIECE_BISHOP) && !LIGHT_SQUARE;
-        end
-    endgenerate
-
-    // Insufficient material: no pawns, rooks or queens, and either
-    //   at most one knight or bishop on the whole board (K v K, K+N v K, K+B v K), or
-    //   no knights and all bishops on squares of one colour (e.g. K+B v K+B, same colour).
-    wire [63:0] minor_pieces       = knights | bishops_on_light | bishops_on_dark;
-    wire        at_most_one_minor  = ((minor_pieces & (minor_pieces - 64'd1)) == 64'd0);
-    wire        bishops_one_colour = !(|knights) && (!(|bishops_on_light) || !(|bishops_on_dark));
-    wire        insufficient_now   = !(|pawn_rook_or_queen) && (at_most_one_minor || bishops_one_colour);
-
-    wire        in_check_now = |(opponent_attacks & own_king);
-
-    // Castling squares the king stands on or crosses (home row: white 0-7, black 56-63).
-    wire attacked_c = side_to_move ? opponent_attacks[58] : opponent_attacks[2];
-    wire attacked_d = side_to_move ? opponent_attacks[59] : opponent_attacks[3];
-    wire attacked_f = side_to_move ? opponent_attacks[61] : opponent_attacks[5];
-    wire attacked_g = side_to_move ? opponent_attacks[62] : opponent_attacks[6];
-
-    reg position_in_check;
-    reg castle_kingside_safe;
-    reg castle_queenside_safe;
-    reg insufficient_material;
-
-    always @(posedge clock) begin
-        position_in_check     <= in_check_now;
-        castle_kingside_safe  <= !in_check_now && !attacked_f && !attacked_g;
-        castle_queenside_safe <= !in_check_now && !attacked_d && !attacked_c;
-        insufficient_material <= insufficient_now;
-    end
-
-    // Move validator, shared by the destination scan and the game-end search.
+    // Move validator, shared by the destination scan, the game-end search and the bot's move check.
     wire [3:0] scan_from_piece   = all_squares_flat[4*scan_from +: 4];
     wire       scan_from_is_own  = (scan_from_piece[2:0] != PIECE_EMPTY) && (scan_from_piece[3] == side_to_move);
 
-    wire       validator_in_valid = (state == STATE_SCAN) || ((state == STATE_SEARCH) && scan_from_is_own);
+    wire       validator_in_valid = (state == STATE_SCAN) || ((state == STATE_SEARCH) && scan_from_is_own)
+                                    || (state == STATE_BOT_CHECK);
     wire       result_valid;
     wire [5:0] result_from;
     wire [5:0] result_to;
@@ -150,18 +141,27 @@ module chess_game (
         .castle_queenside_safe(castle_queenside_safe),
         .en_passant_available(en_passant_available),
         .en_passant_file(en_passant_file),
+        .halfmove_clock(halfmove_clock),
         .in_valid(validator_in_valid),
         .from_square(scan_from),
         .to_square(scan_to),
+        .promotion_choice(2'd0),
         .out_valid(result_valid),
         .out_from_square(result_from),
         .out_to_square(result_to),
-        .out_legal(result_legal)
+        .out_legal(result_legal),
+        .out_squares_flat(),
+        .out_side_to_move(),
+        .out_castling_rights(),
+        .out_en_passant_available(),
+        .out_en_passant_file(),
+        .out_halfmove_clock()
     );
 
     // The move in progress.
     wire [3:0] cursor_piece   = all_squares_flat[4*cursor_square   +: 4];
     wire [3:0] selected_piece = all_squares_flat[4*selected_square +: 4];
+    wire [3:0] move_to_piece  = all_squares_flat[4*move_to         +: 4];
 
     wire cursor_has_own_piece = (cursor_piece[2:0] != PIECE_EMPTY) && (cursor_piece[3] == side_to_move);
 
@@ -252,18 +252,36 @@ module chess_game (
     assign new_halfmove_clock       = (moving_pawn || is_capture)      ? 8'd0 :
                                       (halfmove_clock == 8'd255) ? 8'd255 : halfmove_clock + 8'd1;
 
-    assign move_legal = piece_selected && (state == STATE_IDLE) && legal_targets[cursor_square];
-    assign busy       = (state != STATE_IDLE) && (state != STATE_PROMOTE);
+    assign move_legal     = piece_selected && (state == STATE_IDLE) && legal_targets[cursor_square];
+    assign busy           = (state != STATE_IDLE) && (state != STATE_PROMOTE) && (state != STATE_SETUP);
+    assign mode_selecting = (state == STATE_SETUP);
+    assign bot_thinking   = (state == STATE_BOT_THINK) || (state == STATE_BOT_CHECK) || (state == STATE_BOT_VERIFY);
+
+    // Is it the bot's turn in the current position?
+    wire bot_to_move = ((game_mode == MODE_HUMAN_WHITE) &&  side_to_move) ||
+                       ((game_mode == MODE_HUMAN_BLACK) && !side_to_move);
+
+    // DECIDE: does the game end now?
+    wire game_ends_now = !legal_move_found || (halfmove_clock >= 8'd100) || insufficient_material;
 
     // State machine.
-    // RESET → SETTLE → SEARCH → DECIDE → IDLE
-    // IDLE ─CONFIRM→ SCAN ─64 c→ SCAN_LAST → IDLE
-    // IDLE ─CONFIRM(PROMOTE)→ PROMOTE ─CONFIRM→ MOVE
-    //                                                            └─KEY2→ IDLE（KEEP）
-    // IDLE ─CONFIRM(REGULAR)→ MOVE ─4 c→ SETTLE ─2 c→ SEARCH → DECIDE → IDLE
+    //   reset -> SETUP --KEY1--> SETTLE -> SEARCH -> DECIDE -> IDLE (player's turn)
+    //                                                       -> BOT_THINK (bot's turn)
+    //   IDLE --KEY1 on own piece--> SCAN (64 clocks) -> SCAN_LAST -> IDLE
+    //   IDLE --KEY1 on a legal square--> MOVE (4 clocks) -> SETTLE (2) -> SEARCH -> DECIDE
+    //        (pawn to the last row: PROMOTE first; KEY1 -> MOVE, KEY2 -> back to IDLE)
+    //   BOT_THINK --bot_done--> BOT_CHECK -> BOT_VERIFY --legal--> MOVE -> ... -> DECIDE -> IDLE
+    //   (no move or an illegal move from the bot: bot_error, IDLE, a person moves for the bot)
     always @(posedge clock) begin
         if (reset) begin
-            state             <= STATE_SETTLE;      // analyse the starting position first
+            state             <= STATE_SETUP;       // choose the mode first
+            game_mode         <= MODE_PVP;
+            last_move_from    <= 6'd0;
+            last_move_to      <= 6'd0;
+            last_move_by_bot  <= 1'b0;
+            bot_start         <= 1'b0;
+            bot_error         <= 1'b0;
+            bot_moving        <= 1'b0;
             settle_count      <= 1'b0;
             move_step         <= 2'd0;
             cursor_square     <= 6'd0;
@@ -283,15 +301,25 @@ module chess_game (
             moving_piece      <= 4'd0;
             captured_piece    <= 4'd0;
         end else begin
+            bot_start <= 1'b0;                          // one-clock pulse
 
-            // The cursor can move at any time except while choosing a promotion piece.
+            // The cursor can move at any time except while choosing a promotion piece or the mode.
             // Adding 1 to a 3-bit value wraps 7 -> 0.
-            if (state != STATE_PROMOTE) begin
+            if ((state != STATE_PROMOTE) && (state != STATE_SETUP)) begin
                 if (move_right) cursor_square[2:0] <= cursor_square[2:0] + 3'd1;
                 if (move_up)    cursor_square[5:3] <= cursor_square[5:3] + 3'd1;
             end
 
             case (state)
+                STATE_SETUP: begin
+                    if (confirm) begin
+                        settle_count <= 1'b0;
+                        state        <= STATE_SETTLE;   // analyse the position, the bot may move first
+                    end else if (move_right) begin
+                        game_mode <= (game_mode == MODE_HUMAN_BLACK) ? MODE_PVP : game_mode + 2'd1;
+                    end
+                end
+
                 STATE_IDLE: begin
                     if (confirm && !game_over) begin
                         if (!piece_selected) begin
@@ -351,10 +379,14 @@ module chess_game (
                 STATE_MOVE: begin
                     move_step <= move_step + 2'd1;
                     if (move_step == 2'd3) begin
-                        piece_selected <= 1'b0;
-                        legal_targets  <= 64'd0;
-                        settle_count   <= 1'b0;
-                        state          <= STATE_SETTLE;
+                        piece_selected   <= 1'b0;
+                        legal_targets    <= 64'd0;
+                        last_move_from   <= move_from;
+                        last_move_to     <= move_to;
+                        last_move_by_bot <= bot_moving;
+                        bot_moving       <= 1'b0;
+                        settle_count     <= 1'b0;
+                        state            <= STATE_SETTLE;
                     end
                 end
 
@@ -390,6 +422,39 @@ module chess_game (
                     state <= STATE_DECIDE;
                 end
 
+                STATE_BOT_THINK: begin
+                    if (bot_done) begin
+                        if (bot_move_found) begin
+                            selected_square  <= bot_move_from;   // the MOVE steps use selected_square as "from"
+                            move_to          <= bot_move_to;
+                            promotion_choice <= bot_move_promotion;
+                            scan_from        <= bot_move_from;
+                            scan_to          <= bot_move_to;
+                            state            <= STATE_BOT_CHECK;
+                        end else begin
+                            bot_error <= 1'b1;
+                            state     <= STATE_IDLE;
+                        end
+                    end
+                end
+
+                STATE_BOT_CHECK: begin                       // the validator sees scan_from / scan_to now
+                    moving_piece   <= selected_piece;
+                    captured_piece <= move_to_piece;
+                    state          <= STATE_BOT_VERIFY;
+                end
+
+                STATE_BOT_VERIFY: begin
+                    if (result_valid && result_legal) begin
+                        bot_moving <= 1'b1;
+                        move_step  <= 2'd0;
+                        state      <= STATE_MOVE;
+                    end else begin
+                        bot_error <= 1'b1;
+                        state     <= STATE_IDLE;
+                    end
+                end
+
                 default: begin   // STATE_DECIDE
                     in_check <= position_in_check;
                     if (!legal_move_found) begin
@@ -407,7 +472,12 @@ module chess_game (
                         game_over   <= 1'b1;
                         game_result <= RESULT_INSUFFICIENT;
                     end
-                    state <= STATE_IDLE;
+                    if (!game_ends_now && bot_to_move && !bot_error) begin
+                        bot_start <= 1'b1;
+                        state     <= STATE_BOT_THINK;
+                    end else begin
+                        state <= STATE_IDLE;
+                    end
                 end
             endcase
         end

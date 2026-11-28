@@ -1,3 +1,34 @@
+# v1.2.0
+
+Play against the computer. After every reset you choose two players (PVP) or a game against the bot (PVE) with the colour you want. This part adds the bot framework and a baseline bot that looks one move ahead.
+
+## Choosing the Mode
+
+After KEY[0] the game waits in a menu shown on HEX5–HEX0 (`U` stands for V):
+
+| Display | Mode |
+|---|---|
+| `PUP` | two players |
+| `PUE1St` | against the bot, you play white and move first |
+| `PUE2nd` | against the bot, you play black; the bot opens as white |
+
+KEY[3] shows the next mode, KEY[1] starts the game. The cursor does not move in the menu. Two players is shown first.
+
+## Playing Against the Bot
+
+- You move with the buttons as before. As soon as your move is made, the bot answers by itself; your buttons (except the cursor) are ignored while it thinks.
+- **HEX1 HEX0:** `AI` while the bot thinks (about 20 µs, so it is barely visible).
+- **HEX3–HEX0:** the bot's last move, for example `E7E5`, until you select a piece. After you select a piece, HEX3 HEX2 show your selection and HEX1 HEX0 show `CH` if you are in check.
+- **`Er` on HEX1 HEX0:** the bot returned no move or an illegal one. This should never happen; the game then lets a person move for the bot.
+- The bot always promotes to a queen. SW[2:0] is wired to the bot as the search depth, but the part 1 bot does not use it yet.
+
+## How the Bot Plays (Part 1)
+
+The bot tries every legal move, scores the position after each one and plays the best. Equal scores are broken by a pseudo-random bit, so games differ.
+
+- **Score** (`evaluate`): material (pawn 100, knight 320, bishop 330, rook 500, queen 900) plus a small bonus or penalty for the square each piece stands on (centre knights, advanced pawns, a sheltered king …). Positive is good for white.
+- It only looks one move ahead: it takes free material and promotes, but it does not see the opponent's reply.
+
 # v1.1.3
 
 Full chess rules: castling, en passant, promotion with a choice of piece, king safety, check, checkmate, stalemate, the 50-move rule and insufficient material.

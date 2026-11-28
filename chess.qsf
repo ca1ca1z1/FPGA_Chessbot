@@ -57,6 +57,10 @@ set_global_assignment -name VERILOG_FILE rtl/move_checker.v
 set_global_assignment -name VERILOG_FILE rtl/chess_game.v
 set_global_assignment -name VERILOG_FILE rtl/attack_map.v
 set_global_assignment -name VERILOG_FILE rtl/move_validator.v
+set_global_assignment -name VERILOG_FILE rtl/position_info.v
+set_global_assignment -name VERILOG_FILE rtl/apply_move.v
+set_global_assignment -name VERILOG_FILE rtl/evaluate.v
+set_global_assignment -name VERILOG_FILE rtl/chess_bot.v
 set_global_assignment -name SDC_FILE chess.sdc
 set_global_assignment -name NUM_PARALLEL_PROCESSORS 4
 source pins_de1_soc.qsf

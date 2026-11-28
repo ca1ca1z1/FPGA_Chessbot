@@ -10,7 +10,10 @@
 // Part 3: positions loaded into the board registers, to check the promotion
 //         prompt ("P" + q/r/b/n, KEY3 next, KEY2 cancel, KEY1 confirm) and the
 //         result words "StAL", "dr50" and "drIn".
-// The full rules are tested in tb_rules.v.
+// Part 4: the mode menu after reset ("PUP", "PUE1St", "PUE2nd") and a short
+//         game against the bot as black: "AI" while it thinks, its move on HEX3-HEX0.
+// Parts 1-3 choose two players (KEY1 in the menu) after every reset.
+// The full rules are tested in tb_rules.v, the bot in tb_bot.v.
 `timescale 1ns/1ps
 
 module tb_moves;
@@ -46,7 +49,27 @@ module tb_moves;
     localparam [6:0] SEG_BLANK = 7'b1111111, SEG_A = 7'b0001000, SEG_b = 7'b0000011, SEG_C = 7'b1000110,
                      SEG_d = 7'b0100001, SEG_E = 7'b0000110, SEG_H = 7'b0001001, SEG_I = 7'b1001111,
                      SEG_L = 7'b1000111, SEG_n = 7'b0101011, SEG_P = 7'b0001100, SEG_q = 7'b0011000,
-                     SEG_r = 7'b0101111, SEG_S = 7'b0010010, SEG_t = 7'b0000111, SEG_0 = 7'b1000000;
+                     SEG_r = 7'b0101111, SEG_S = 7'b0010010, SEG_t = 7'b0000111, SEG_0 = 7'b1000000,
+                     SEG_U = 7'b1000001, SEG_1 = 7'b1111001, SEG_2 = 7'b0100100;
+
+    // Square shown on two digits, the same way as chess.v.
+    function [13:0] square_segments;
+        input [5:0] index;
+        reg [6:0] letter, digit;
+        begin
+            case (index[2:0])
+                3'd0: letter = 7'b0001000; 3'd1: letter = 7'b0000011; 3'd2: letter = 7'b1000110;
+                3'd3: letter = 7'b0100001; 3'd4: letter = 7'b0000110; 3'd5: letter = 7'b0001110;
+                3'd6: letter = 7'b1000010; default: letter = 7'b0001001;
+            endcase
+            case (index[5:3])
+                3'd0: digit = 7'b1111001; 3'd1: digit = 7'b0100100; 3'd2: digit = 7'b0110000;
+                3'd3: digit = 7'b0011001; 3'd4: digit = 7'b0010010; 3'd5: digit = 7'b0000010;
+                3'd6: digit = 7'b1111000; default: digit = 7'b0000000;
+            endcase
+            square_segments = {letter, digit};
+        end
+    endfunction
 
     task check;
         input ok; input [511:0] message;
@@ -137,11 +160,23 @@ module tb_moves;
         begin wait_ready; press(1); wait_ready; end
     endtask
 
-    task reset_game;                          // press and release KEY[0]
+    task choose_two_players;                  // in the mode menu: KEY1 with "PUP" shown
+        begin
+            check(dut.game.mode_selecting === 1'b1, "mode menu after reset");
+            check(hex5 === SEG_P && hex4 === SEG_U && hex3 === SEG_P && hex2 === SEG_BLANK,
+                  "menu starts on PUP (two players)");
+            press(1);
+            wait_ready;
+            check(dut.game.mode_selecting === 1'b0, "two-player game started");
+        end
+    endtask
+
+    task reset_game;                          // press and release KEY[0], choose two players
         begin
             @(negedge clk); keys[0] = 0; repeat (3) @(negedge clk); keys[0] = 1;
             @(negedge dut.board_reset);
             wait_ready;
+            choose_two_players;
         end
     endtask
 
@@ -173,6 +208,7 @@ module tb_moves;
             dut.board.castling_rights = 4'b0000;
             dut.board.halfmove_clock  = half;
             wait_ready;
+            choose_two_players;
         end
     endtask
 
@@ -380,8 +416,38 @@ module tb_moves;
                        "........", "........", "........", "....K..."}, 0, 0);
         check(hex3 === SEG_d && hex2 === SEG_r && hex1 === SEG_I && hex0 === SEG_n, "insufficient material shows drIn");
 
+        // ================= Part 4: mode menu and a game against the bot =================
+        @(negedge clk); keys[0] = 0; repeat (3) @(negedge clk); keys[0] = 1;
+        @(negedge dut.board_reset); wait_ready;
+        check(hex5 === SEG_P && hex4 === SEG_U && hex3 === SEG_P &&
+              hex2 === SEG_BLANK && hex1 === SEG_BLANK && hex0 === SEG_BLANK, "menu shows PUP");
+        press(3);
+        check(hex5 === SEG_P && hex4 === SEG_U && hex3 === SEG_E &&
+              hex2 === SEG_1 && hex1 === SEG_S && hex0 === SEG_t, "KEY3: PUE1St (play white)");
+        press(3);
+        check(hex5 === SEG_P && hex4 === SEG_U && hex3 === SEG_E &&
+              hex2 === SEG_2 && hex1 === SEG_n && hex0 === SEG_d, "KEY3: PUE2nd (play black)");
+        check(dut.cursor_square === 6'd0, "the cursor does not move in the menu");
+        press(1);                                             // start: the bot is white and moves first
+        while (!dut.game.bot_thinking) @(negedge clk);
+        check(hex1 === SEG_A && hex0 === SEG_I, "HEX1 HEX0 show AI while the bot thinks");
+        wait_ready;
+        check(dut.side_to_move === 1'b1 && dut.game.last_move_by_bot === 1'b1, "the bot opened, black to move");
+        check({hex3, hex2} === square_segments(dut.game.last_move_from) &&
+              {hex1, hex0} === square_segments(dut.game.last_move_to), "HEX3-HEX0 show the bot's move");
+        check(square(dut.game.last_move_from) === 4'h0, "the bot's piece left its square");
+        move_cursor_to(6'd52); confirm;                       // select e7
+        check({hex3, hex2} === square_segments(6'd52), "a selection replaces the bot's move on HEX3 HEX2");
+        move_cursor_to(6'd44); confirm;                       // ... e6, the bot answers
+        check(square(6'd44) === 4'h9 && dut.side_to_move === 1'b1 && dut.game.last_move_by_bot === 1'b1,
+              "player moved e7-e6, the bot answered");
+        check({hex3, hex2} === square_segments(dut.game.last_move_from) &&
+              {hex1, hex0} === square_segments(dut.game.last_move_to), "HEX3-HEX0 show the bot's answer");
+        check(dut.game.bot_error === 1'b0, "no bot error");
+        $display("Part 4 done: mode menu, AI, bot moves shown on HEX3-HEX0");
+
         passed = 1;
-        $display("PASS tb_moves: buttons, displays, check, checkmate, promotion prompt and result words");
+        $display("PASS tb_moves: buttons, displays, check, checkmate, promotion prompt, result words and modes");
         $finish;
     end
 
