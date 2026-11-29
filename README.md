@@ -1,3 +1,6 @@
+# v1.2.1
+VGA completely works. Added ROM files, edited the chess.v file to support vga. Draws the board and updates once a peice is moved. 
+
 # v1.2.0
 
 Play against the computer. After every reset you choose two players (PVP) or a game against the bot (PVE) with the colour you want. This part adds the bot framework and a baseline bot that looks one move ahead.
@@ -30,7 +33,6 @@ The bot tries every legal move, scores the position after each one and plays the
 - It only looks one move ahead: it takes free material and promotes, but it does not see the opponent's reply.
 
 # v1.1.3
-
 Full chess rules: castling, en passant, promotion with a choice of piece, king safety, check, checkmate, stalemate, the 50-move rule and insufficient material.
 
 - **Castling:** select the king and confirm on the square two columns away (g1/c1 or g8/c8); the rook moves by itself.
@@ -63,6 +65,9 @@ The cursor does not move while the prompt is shown.
 | `drIn` | draw by insufficient material |
 
 - **LEDR[3:0]:** piece on the cursor square. **LEDR[4]:** reset active. **LEDR[5]:** piece selected. **LEDR[6]:** `move_legal`. **LEDR[7]:** game over. **LEDR[8]:** winner (0 white, 1 black), only after checkmate. **LEDR[9]:** side to move.
+
+## Basic VGA
+Drew all possible peices and what board they would be on (White Rook on a Light square, White Rook on a Dark square, Black rook on a Dark square, Black rook on a Light Square). Converted all drawings to mif files. Tested the VGA on ModelSim and made sure it all makes sense. Should be able to display the board and the peices.
 
 # v1.1.2
 
