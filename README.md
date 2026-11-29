@@ -1,5 +1,45 @@
+# v1.2.2
+
+## Fixes
+
+- **Merge conflict:** `rtl/chess.v` still contained four merge-conflict blocks (`<<<<<<<` … `>>>>>>>`), so Quartus and ModelSim could not compile it. They are resolved; the mode menu, bot and HEX code from v1.2.0 is kept.
+- **VGA pins:** the 29 VGA signals had no pin location, so on the board they would have gone to random pins. `pins_de1_soc.qsf` now places `VGA_R/G/B[7:0]`, `VGA_HS`, `VGA_VS`, `VGA_BLANK_N`, `VGA_SYNC_N` and `VGA_CLK` on the DE1-SoC VGA pins.
+- **Timing constraints:** `chess.sdc` now has `derive_pll_clocks`, so the 25 MHz pixel clock from the VGA adapter's PLL is checked. The VGA outputs are false paths, like the LEDs and HEX.
+- **Start image:** the VGA adapter loaded `vga_adapter/black.mif`, which is 3-bit and 160x120, into a 9-bit, 320x240 frame buffer (Critical Warning). It now uses `MIF/black.mif`. The adapter's `y` port gets 8 bits instead of 9.
+- **Tests:**
+  - `scripts/verify.ps1` and `chess.mpf` now include the VGA adapter and the 26 sprite ROMs.
+  - The simulations use the `altera_mf_ver` library, and `verify.ps1` copies the `MIF` folder so the ROMs load their pictures in simulation.
+
+## Cleanup
+
+- The 26 sprite ROMs (`rom_*.v`) moved from the project root to `rtl/vga_rom/`. Their pictures stay in `MIF/`.
+- Removed unused files: `memory.v`, `memory_bb.v`, `memory.qip` (an old ROM that nothing used) and `vga_adapter/black.mif`.
+- Removed `greybox_tmp/` (a temporary folder).
+
+## Simulating the Top Level in ModelSim
+
+The sprite ROMs and the VGA frame buffer are Intel `altsyncram` memories, so ModelSim needs the Intel library `altera_mf_ver`:
+
+- Command: `vsim -L altera_mf_ver work.tb_moves`
+- GUI: Simulate → Start Simulation → Libraries tab → add `altera_mf_ver`.
+
+## Results
+
+- `scripts/verify.ps1` passes: `tb_v101`, `tb_moves`, `tb_rules`, `tb_bot` and the board test, then the Quartus compile and the timing check.
+- **Quartus Prime 18.1:** 5,661 / 32,070 ALMs (18 %), 110 / 397 RAM blocks (the frame buffer and the 26 sprite ROMs).
+- **Timing (slow 85 °C model):**
+  - CLOCK_50 meets 50 MHz with +6.306 ns setup and +0.338 ns hold slack.
+  - The 25 MHz pixel clock has +32.010 ns setup and +0.406 ns hold slack.
+  - No unconstrained paths and no critical warnings.
+- **In simulation:** one frame of the drawing was dumped and checked: all 57,600 board pixels are written, a1 is a dark square, white is at the bottom, and after e2-e4 the pawn is drawn on e4.
+
 # v1.2.1
-VGA completely works. Added ROM files, edited the chess.v file to support vga. Draws the board and updates once a peice is moved. 
+
+VGA completely works. Added ROM files, edited the chess.v file to support VGA. Draws the board and updates once a piece is moved.
+
+## Basic VGA
+
+Drew all possible pieces and what board they would be on (White Rook on a Light square, White Rook on a Dark square, Black rook on a Dark square, Black rook on a Light Square). Converted all drawings to mif files. Tested the VGA on ModelSim and made sure it all makes sense. Should be able to display the board and the pieces.
 
 # v1.2.0
 
@@ -65,9 +105,6 @@ The cursor does not move while the prompt is shown.
 | `drIn` | draw by insufficient material |
 
 - **LEDR[3:0]:** piece on the cursor square. **LEDR[4]:** reset active. **LEDR[5]:** piece selected. **LEDR[6]:** `move_legal`. **LEDR[7]:** game over. **LEDR[8]:** winner (0 white, 1 black), only after checkmate. **LEDR[9]:** side to move.
-
-## Basic VGA
-Drew all possible peices and what board they would be on (White Rook on a Light square, White Rook on a Dark square, Black rook on a Dark square, Black rook on a Light Square). Converted all drawings to mif files. Tested the VGA on ModelSim and made sure it all makes sense. Should be able to display the board and the peices.
 
 # v1.1.2
 

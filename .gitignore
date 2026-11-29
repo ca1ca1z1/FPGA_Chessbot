@@ -13,3 +13,4 @@ wlft*
 *.cr.mti
 *.qws
 /build/
+/greybox_tmp/

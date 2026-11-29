@@ -1,9 +1,6 @@
-<<<<<<< HEAD
-// chess.v   (Quartus top-level entity with full VGA board & piece rendering)
-=======
 // chess.v   (Quartus top-level entity)
 //
-//to connects chess_board to the DE1-SoC's physical pins.
+//to connects chess_board to the DE1-SoC's physical pins, and draws the board on a VGA monitor.
 
 //controls:
 //   after reset: choose the mode, KEY[3] next ("PUP" two players, "PUE1St" play white
@@ -30,17 +27,14 @@
 //   LEDR[7]    game over
 //   LEDR[8]    winner (0 = white, 1 = black), valid after checkmate
 //   LEDR[9]    side to move (0 = white)
->>>>>>> e2e49f8016a31c34b75c2e6372ef2d7a1c0ae241
+//   VGA        320x240, 9-bit colour: the board (30x30 pixels per square) in the middle,
+//              white at the bottom; redrawn continuously from the board registers
 module chess #(
     parameter DEBOUNCE_BITS = 20   
 ) (
     input  wire        CLOCK_50,   // 50 MHz clock on the board
     input  wire [3:0]  KEY,        // push buttons (active low)
-<<<<<<< HEAD
-    input  wire [9:0]  SW,         // switches
-=======
     input  wire [9:0]  SW,         // SW[2:0] = bot search depth (not used by the v1.2.0 part 1 bot)
->>>>>>> e2e49f8016a31c34b75c2e6372ef2d7a1c0ae241
     output wire [9:0]  LEDR,
     output wire [6:0]  HEX0, HEX1, HEX2, HEX3, HEX4, HEX5,   // 7-segment displays
     // VGA physical outputs
@@ -380,7 +374,7 @@ module chess #(
         .clock(CLOCK_50),
         .color(selected_pixel_color),
         .x(vga_x_d2),
-        .y({1'b0, vga_y_d2}),
+        .y(vga_y_d2),
         .write(write_d2),
         .VGA_R(VGA_R),
         .VGA_G(VGA_G),
@@ -393,6 +387,7 @@ module chess #(
     );
     defparam display_adapter.RESOLUTION  = "320x240";
     defparam display_adapter.COLOR_DEPTH = 9;
+    defparam display_adapter.BACKGROUND_IMAGE = "MIF/black.mif";
 
     // ==========================================
     // LED & 7-SEGMENT ASSIGNMENTS
@@ -458,12 +453,9 @@ module chess #(
     localparam [6:0] SEGMENTS_1 = 7'b1111001;
     localparam [6:0] SEGMENTS_2 = 7'b0100100;
 
-<<<<<<< HEAD
-=======
     // Same codes as chess_game.
     localparam [1:0] MODE_PVP         = 2'd0;
     localparam [1:0] MODE_HUMAN_WHITE = 2'd1;
->>>>>>> e2e49f8016a31c34b75c2e6372ef2d7a1c0ae241
     localparam [2:0] RESULT_CHECKMATE    = 3'd1;
     localparam [2:0] RESULT_STALEMATE    = 3'd2;
     localparam [2:0] RESULT_FIFTY_MOVES  = 3'd3;
@@ -488,8 +480,6 @@ module chess #(
         endcase
     end
 
-<<<<<<< HEAD
-=======
     // Six-letter mode word on HEX5..HEX0 while choosing the mode.
     reg [41:0] mode_word;
     always @(*) begin
@@ -507,7 +497,6 @@ module chess #(
     wire show_bot_move = last_move_by_bot && !piece_selected;
 
     // Two-letter status on HEX1 HEX0 while the game is running.
->>>>>>> e2e49f8016a31c34b75c2e6372ef2d7a1c0ae241
     wire [13:0] status_word = promotion_pending ? {SEGMENTS_P, promotion_letter} :
                               bot_error         ? {SEGMENTS_E, SEGMENTS_r} :
                               bot_thinking      ? {SEGMENTS_A, SEGMENTS_I} :
