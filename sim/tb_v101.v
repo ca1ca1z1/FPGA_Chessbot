@@ -6,9 +6,10 @@ module tb_v101;
     reg [9:0] switches=0;
     wire [9:0] leds;
     reg passed=0;
+    tri1 ps2_clk, ps2_dat;   // PS/2 port with pull-ups, no mouse plugged in
     integer offset, square;
     reg [3:0] expected;
-    chess dut(.CLOCK_50(clk),.KEY(keys),.SW(switches),.LEDR(leds),.HEX0(),.HEX1(),.HEX2(),.HEX3(),.HEX4(),.HEX5());
+    chess dut(.CLOCK_50(clk),.KEY(keys),.SW(switches),.LEDR(leds),.HEX0(),.HEX1(),.HEX2(),.HEX3(),.HEX4(),.HEX5(),.PS2_CLK(ps2_clk),.PS2_DAT(ps2_dat));
     task check;
         input ok; input [511:0] message;
         begin if(ok!==1'b1) begin $display("FAIL: %0s",message); $stop; end end

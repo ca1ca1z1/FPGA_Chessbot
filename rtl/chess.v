@@ -27,10 +27,17 @@
 //   LEDR[7]    game over
 //   LEDR[8]    winner (0 = white, 1 = black), valid after checkmate
 //   LEDR[9]    side to move (0 = white)
+//   mouse      PS/2 mouse on the PS/2 port: the pointer (an arrow on the VGA board) moves the
+//              cursor, a left click works like KEY[1]. Promotion is still chosen with the KEYs.
 //   VGA        320x240, 9-bit colour: the board (30x30 pixels per square) in the middle,
 //              white at the bottom; redrawn continuously from the board registers
 module chess #(
-    parameter DEBOUNCE_BITS = 20   
+    parameter DEBOUNCE_BITS       = 20,     // made small in simulation so button presses are quick
+    // PS/2 timing, made small in simulation (see mouse_decoder / ps2_controller).
+    parameter PS2_INHIBIT_CYCLES  = 6000,
+    parameter PS2_RX_TIMEOUT_BITS = 17,
+    parameter PS2_TX_TIMEOUT_BITS = 20,
+    parameter MOUSE_TIMEOUT_BITS  = 27
 ) (
     input  wire        CLOCK_50,   // 50 MHz clock on the board
     input  wire [3:0]  KEY,        // push buttons (active low)
@@ -45,7 +52,10 @@ module chess #(
     output wire        VGA_VS,
     output wire        VGA_BLANK_N,
     output wire        VGA_SYNC_N,
-    output wire        VGA_CLK
+    output wire        VGA_CLK,
+    // PS/2 port (open collector, both directions)
+    inout  wire        PS2_CLK,
+    inout  wire        PS2_DAT
 );
 
     wire board_reset;
@@ -59,6 +69,26 @@ module chess #(
         (.clock(CLOCK_50), .reset(board_reset), .button_n(KEY[2]), .pressed(up_pressed));
     button_press #(.DEBOUNCE_BITS(DEBOUNCE_BITS)) confirm_button
         (.clock(CLOCK_50), .reset(board_reset), .button_n(KEY[1]), .pressed(confirm_pressed));
+
+    // PS/2 mouse: pointer position on the board, the square under it, and left clicks.
+    wire       mouse_ready;
+    wire [7:0] pointer_x, pointer_y;     // board pixels 0..239
+    wire       pointer_set, pointer_click;
+    wire [5:0] pointer_square;
+
+    mouse_decoder #(
+        .INHIBIT_CYCLES(PS2_INHIBIT_CYCLES),
+        .RX_TIMEOUT_BITS(PS2_RX_TIMEOUT_BITS),
+        .TX_TIMEOUT_BITS(PS2_TX_TIMEOUT_BITS),
+        .TIMEOUT_BITS(MOUSE_TIMEOUT_BITS)
+    ) mouse (
+        .clock(CLOCK_50), .reset(board_reset),
+        .ps2_clk(PS2_CLK), .ps2_dat(PS2_DAT),
+        .mouse_ready(mouse_ready),
+        .pointer_x(pointer_x), .pointer_y(pointer_y),
+        .cursor_set(pointer_set), .cursor_square(pointer_square),
+        .click(pointer_click)
+    );
 
     // Board <-> game connections.
     wire [255:0] all_squares_flat;
@@ -139,6 +169,9 @@ module chess #(
         .move_right(right_pressed),
         .move_up(up_pressed),
         .confirm(confirm_pressed),
+        .pointer_set(pointer_set),
+        .pointer_square(pointer_square),
+        .pointer_click(pointer_click),
 
         .all_squares_flat(all_squares_flat),
         .side_to_move(side_to_move),
@@ -279,6 +312,52 @@ module chess #(
     reg [7:0] vga_y_d1, vga_y_d2;
     reg       write_d1, write_d2;
 
+    // ---- Mouse pointer: a 8x13 arrow with its tip at (pointer_x, pointer_y) ----
+    // Each row: {outline bits, fill bits}, bit 7 = leftmost pixel.
+    function [15:0] arrow_row;
+        input [3:0] row;
+        begin
+            case (row)
+                4'd0:  arrow_row = {8'b10000000, 8'b00000000};
+                4'd1:  arrow_row = {8'b11000000, 8'b00000000};
+                4'd2:  arrow_row = {8'b10100000, 8'b01000000};
+                4'd3:  arrow_row = {8'b10010000, 8'b01100000};
+                4'd4:  arrow_row = {8'b10001000, 8'b01110000};
+                4'd5:  arrow_row = {8'b10000100, 8'b01111000};
+                4'd6:  arrow_row = {8'b10000010, 8'b01111100};
+                4'd7:  arrow_row = {8'b10000001, 8'b01111110};
+                4'd8:  arrow_row = {8'b10001111, 8'b01110000};
+                4'd9:  arrow_row = {8'b11010100, 8'b00101000};
+                4'd10: arrow_row = {8'b10010100, 8'b00001000};
+                4'd11: arrow_row = {8'b00001010, 8'b00000100};
+                4'd12: arrow_row = {8'b00000110, 8'b00000000};
+                default: arrow_row = 16'd0;
+            endcase
+        end
+    endfunction
+
+    // Position of the pixel being drawn relative to the pointer tip.
+    wire signed [9:0] arrow_dx = $signed({2'b00, scan_x}) - $signed({2'b00, pointer_x});
+    wire signed [9:0] arrow_dy = $signed({2'b00, scan_y}) - $signed({2'b00, pointer_y});
+    wire        in_arrow_box = mouse_ready && (arrow_dx >= 0) && (arrow_dx < 8) && (arrow_dy >= 0) && (arrow_dy < 13);
+    wire [15:0] arrow_bits   = arrow_row(arrow_dy[3:0]);
+    wire [2:0]  arrow_column = 3'd7 - arrow_dx[2:0];
+    wire        arrow_outline_now = in_arrow_box && arrow_bits[8 + arrow_column];
+    wire        arrow_fill_now    = in_arrow_box && arrow_bits[arrow_column];
+
+    reg arrow_outline_d1, arrow_outline_d2;
+    reg arrow_fill_d1,    arrow_fill_d2;
+
+    always @(posedge CLOCK_50) begin
+        if (board_reset) begin
+            arrow_outline_d1 <= 1'b0; arrow_outline_d2 <= 1'b0;
+            arrow_fill_d1    <= 1'b0; arrow_fill_d2    <= 1'b0;
+        end else begin
+            arrow_outline_d1 <= arrow_outline_now; arrow_outline_d2 <= arrow_outline_d1;
+            arrow_fill_d1    <= arrow_fill_now;    arrow_fill_d2    <= arrow_fill_d1;
+        end
+    end
+
     always @(posedge CLOCK_50) begin
         if (board_reset) begin
             piece_d1 <= 4'd0; piece_d2 <= 4'd0;
@@ -368,11 +447,15 @@ module chess #(
     end
 
 
+    // The pointer is drawn over the board: black outline, white inside.
+    wire [8:0] pixel_color = arrow_outline_d2 ? 9'b000_000_000 :
+                             arrow_fill_d2    ? 9'b111_111_111 : selected_pixel_color;
+
     // Instantiate VGA Adapter
     vga_adapter display_adapter (
         .resetn(~board_reset),
         .clock(CLOCK_50),
-        .color(selected_pixel_color),
+        .color(pixel_color),
         .x(vga_x_d2),
         .y(vga_y_d2),
         .write(write_d2),

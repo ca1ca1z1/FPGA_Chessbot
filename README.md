@@ -1,3 +1,23 @@
+# v1.2.3
+
+Play with a PS/2 mouse. A pointer is drawn on the VGA board; clicking a square does what KEY[1] does there. The KEYs still work as before.
+
+## Using the Mouse
+
+- **Pointer:** a small white arrow with a black outline, drawn on top of the board. Its tip picks the square. Moving the mouse also moves the cursor, so HEX5 HEX4 and LEDR[3:0] show the square and piece under the pointer.
+- **Left click:**
+
+| Click on | Result |
+|---|---|
+| your own piece, nothing selected | selects it (HEX3 HEX2 show it) |
+| the selected piece again | cancels the selection |
+| another of your own pieces | selects that piece instead (new; KEY[1] does this too) |
+| a legal destination | makes the move |
+| any other square | nothing happens |
+
+- **Promotion:** chosen with the KEYs as before (KEY[3] next piece, KEY[1] confirm, KEY[2] cancel). Clicks are ignored while the prompt is shown, and the cursor stays on the promotion square. The VGA draws the chosen piece.
+- The mode menu after reset is still chosen with the KEYs. Clicks are also ignored while the bot thinks and after the game ends.
+
 # v1.2.2
 
 ## Fixes

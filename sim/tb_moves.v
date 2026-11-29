@@ -25,11 +25,13 @@ module tb_moves;
     wire [9:0] leds;
     wire [6:0] hex0, hex1, hex2, hex3, hex4, hex5;
     reg        passed = 0;
+    tri1       ps2_clk, ps2_dat;                // PS/2 port with pull-ups, no mouse plugged in
 
     // Short debounce so a button press only needs a few clocks.
     chess #(.DEBOUNCE_BITS(2)) dut (
         .CLOCK_50(clk), .KEY(keys), .SW(10'd0), .LEDR(leds),
-        .HEX0(hex0), .HEX1(hex1), .HEX2(hex2), .HEX3(hex3), .HEX4(hex4), .HEX5(hex5)
+        .HEX0(hex0), .HEX1(hex1), .HEX2(hex2), .HEX3(hex3), .HEX4(hex4), .HEX5(hex5),
+        .PS2_CLK(ps2_clk), .PS2_DAT(ps2_dat)
     );
 
     // Stand-alone move_checker for the random board test.

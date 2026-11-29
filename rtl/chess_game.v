@@ -6,6 +6,11 @@ module chess_game (
     input  wire         move_up,
     input  wire         confirm,
 
+    // Mouse (mouse_decoder): the pointer moves the cursor, a left click works like confirm.
+    input  wire         pointer_set,        // 1-clock pulse: cursor_square <= pointer_square
+    input  wire [5:0]   pointer_square,
+    input  wire         pointer_click,      // 1-clock pulse, one clock after pointer_set
+
     // Board state read from chess_board.
     input  wire [255:0] all_squares_flat,
     input  wire         side_to_move,
@@ -268,6 +273,8 @@ module chess_game (
     //   reset -> SETUP --KEY1--> SETTLE -> SEARCH -> DECIDE -> IDLE (player's turn)
     //                                                       -> BOT_THINK (bot's turn)
     //   IDLE --KEY1 on own piece--> SCAN (64 clocks) -> SCAN_LAST -> IDLE
+    //        (also with a piece selected: the other own piece becomes the selected one)
+    //   a left click is the same as KEY1 at the square under the mouse pointer
     //   IDLE --KEY1 on a legal square--> MOVE (4 clocks) -> SETTLE (2) -> SEARCH -> DECIDE
     //        (pawn to the last row: PROMOTE first; KEY1 -> MOVE, KEY2 -> back to IDLE)
     //   BOT_THINK --bot_done--> BOT_CHECK -> BOT_VERIFY --legal--> MOVE -> ... -> DECIDE -> IDLE
@@ -304,10 +311,14 @@ module chess_game (
             bot_start <= 1'b0;                          // one-clock pulse
 
             // The cursor can move at any time except while choosing a promotion piece or the mode.
-            // Adding 1 to a 3-bit value wraps 7 -> 0.
+            // Adding 1 to a 3-bit value wraps 7 -> 0. The mouse pointer puts it on a square directly.
             if ((state != STATE_PROMOTE) && (state != STATE_SETUP)) begin
-                if (move_right) cursor_square[2:0] <= cursor_square[2:0] + 3'd1;
-                if (move_up)    cursor_square[5:3] <= cursor_square[5:3] + 3'd1;
+                if (pointer_set) begin
+                    cursor_square <= pointer_square;
+                end else begin
+                    if (move_right) cursor_square[2:0] <= cursor_square[2:0] + 3'd1;
+                    if (move_up)    cursor_square[5:3] <= cursor_square[5:3] + 3'd1;
+                end
             end
 
             case (state)
@@ -321,7 +332,8 @@ module chess_game (
                 end
 
                 STATE_IDLE: begin
-                    if (confirm && !game_over) begin
+                    // KEY[1] or a left click (the click comes after the pointer moved the cursor).
+                    if ((confirm || pointer_click) && !game_over) begin
                         if (!piece_selected) begin
                             if (cursor_has_own_piece) begin
                                 piece_selected  <= 1'b1;
@@ -334,6 +346,12 @@ module chess_game (
                         end else if (cursor_square == selected_square) begin
                             piece_selected <= 1'b0;             // confirm twice = cancel
                             legal_targets  <= 64'd0;
+                        end else if (cursor_has_own_piece) begin
+                            selected_square <= cursor_square;   // another own piece: select it instead
+                            legal_targets   <= 64'd0;
+                            scan_from       <= cursor_square;
+                            scan_to         <= 6'd0;
+                            state           <= STATE_SCAN;
                         end else if (legal_targets[cursor_square]) begin
                             move_to        <= cursor_square;
                             moving_piece   <= selected_piece;

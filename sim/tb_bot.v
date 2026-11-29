@@ -120,6 +120,7 @@ module tb_bot;
     chess_game game (
         .clock(clk), .reset(reset),
         .move_right(right_pulse), .move_up(up_pulse), .confirm(confirm_pulse),
+        .pointer_set(1'b0), .pointer_square(6'd0), .pointer_click(1'b0),
         .all_squares_flat(all_squares_flat), .side_to_move(side_to_move),
         .castling_rights(castling_rights), .en_passant_available(en_passant_available),
         .en_passant_file(en_passant_file), .halfmove_clock(halfmove_clock),

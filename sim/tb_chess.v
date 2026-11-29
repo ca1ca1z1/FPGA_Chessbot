@@ -17,6 +17,7 @@ module tb_chess();
     reg  [9:0] SW       = 0;          // DE-series SW switches
     reg  [3:0] KEY      = 4'b1111;    // DE-series pushbutton keys (1 = not pressed)
     wire [9:0] LEDR;                  // DE-series LEDs
+    tri1       PS2_CLK, PS2_DAT;      // PS/2 port with pull-ups, no mouse plugged in
 
     // create the 50 MHz clock signal
     always #10
@@ -25,7 +26,8 @@ module tb_chess();
     // the design being tested (the Quartus top-level entity)
     // Short debounce so each button press only needs a few clocks.
     chess #(.DEBOUNCE_BITS(2)) DUT (.CLOCK_50(CLOCK_50), .SW(SW), .KEY(KEY), .LEDR(LEDR),
-                                    .HEX0(), .HEX1(), .HEX2(), .HEX3(), .HEX4(), .HEX5());
+                                    .HEX0(), .HEX1(), .HEX2(), .HEX3(), .HEX4(), .HEX5(),
+                                    .PS2_CLK(PS2_CLK), .PS2_DAT(PS2_DAT));
 
     // Press and release one button.
     task press;

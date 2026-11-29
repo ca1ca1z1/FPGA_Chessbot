@@ -1,5 +1,6 @@
 // tb_rules.v
 // Self-checking test for the full chess rules (v1.1.3), two-player mode.
+// v1.3.0: confirming on another own piece switches the selection (try_illegal).
 //
 // chess_board and chess_game are driven directly with one-clock button pulses
 // (no debounce), so many moves can be played quickly. A separate behavioural
@@ -79,6 +80,7 @@ module tb_rules;
     chess_game game (
         .clock(clk), .reset(reset),
         .move_right(right_pulse), .move_up(up_pulse), .confirm(confirm_pulse),
+        .pointer_set(1'b0), .pointer_square(6'd0), .pointer_click(1'b0),
         .all_squares_flat(all_squares_flat), .side_to_move(side_to_move),
         .castling_rights(castling_rights), .en_passant_available(en_passant_available),
         .en_passant_file(en_passant_file), .halfmove_clock(halfmove_clock),
@@ -284,18 +286,29 @@ module tb_rules;
     endtask
 
     // Confirm on a square that is not a legal destination: nothing may change.
+    // If that square holds another own piece, the selection moves to it instead.
     task try_illegal;
         input [5:0] from, to;
+        reg   [3:0] there;
         begin
+            there = rb[to];
             cursor_to(from);
             pulse_confirm;
             cursor_to(to);
             check(move_legal === 1'b0, "move_legal is 0 on an illegal destination");
             pulse_confirm;
-            check(piece_selected === 1'b1 && side_to_move === r_side && board.board_squares[from] === rb[from],
-                  "illegal destination is ignored");
-            cursor_to(from);
-            pulse_confirm;
+            check(side_to_move === r_side && board.board_squares[from] === rb[from] &&
+                  board.board_squares[to] === rb[to], "illegal destination: the board does not change");
+            if (there[2:0] != 0 && there[3] == r_side) begin
+                check(piece_selected === 1'b1 && selected_square === to, "own piece: the selection switches to it");
+                if (legal_targets !== ref_targets(to)) check(0, "legal_targets of the newly selected piece");
+                pulse_confirm;                         // cancel on that square
+            end else begin
+                check(piece_selected === 1'b1 && selected_square === from, "illegal destination is ignored");
+                cursor_to(from);
+                pulse_confirm;
+            end
+            check(piece_selected === 1'b0, "selection cancelled after the illegal try");
         end
     endtask
 
@@ -417,6 +430,7 @@ module tb_rules;
         // ---------------- Check, checkmate, stalemate ----------------
         start_position;
         try_illegal(E2, E5);
+        try_illegal(E2, D2);                               // another own piece: switch to it
         play(F2, F3, 0); play(E7, E5, 0); play(G2, G4, 0);
         play(D8, H4, 0);                                   // fool's mate
         check(game_over && game_result == RESULT_CHECKMATE && winner == 1'b1 && in_check, "fool's mate: black wins");

@@ -12,3 +12,7 @@ set_false_path -to [get_ports {HEX*}]
 # VGA outputs: registered in the pixel-clock domain and sampled by the video DAC on VGA_CLK,
 # which comes from the same PLL; the DAC timing is fixed by the board, not by this design.
 set_false_path -to [get_ports {VGA_*}]
+# PS/2 mouse: about 10-17 kHz, asynchronous; both lines enter through a 2-flip-flop synchronizer,
+# and the open-collector outputs are slow handshakes.
+set_false_path -from [get_ports {PS2_CLK PS2_DAT}]
+set_false_path -to [get_ports {PS2_CLK PS2_DAT}]
