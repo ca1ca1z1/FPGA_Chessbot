@@ -1,3 +1,6 @@
+# v1.3.0
+Used a FSM to make a simple greedy algorithm for the chess bot. Works for the Bot being Black or White. Checks if each possible move is legal, then scores them (based on how much material you have and it's king safety). To check how much material you have, it adds the value of each piece. Pawns are 100, Knights are 320, Bishop 330, Rook 500, Queen 900, and a king in the corner is +30. 
+
 # v1.2.3
 
 Play with a PS/2 mouse. A pointer is drawn on the VGA board; clicking a square does what KEY[1] does there. The KEYs still work as before.
@@ -19,7 +22,7 @@ Play with a PS/2 mouse. A pointer is drawn on the VGA board; clicking a square d
 - The mode menu after reset is still chosen with the KEYs. Clicks are also ignored while the bot thinks and after the game ends.
 
 # v1.2.2
-
+Bot partially complete
 ## Fixes
 
 - **Merge conflict:** `rtl/chess.v` still contained four merge-conflict blocks (`<<<<<<<` … `>>>>>>>`), so Quartus and ModelSim could not compile it. They are resolved; the mode menu, bot and HEX code from v1.2.0 is kept.
