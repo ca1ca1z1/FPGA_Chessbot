@@ -1,35 +1,21 @@
-// chess.v   (Quartus top-level entity)
-//
-//to connects chess_board to the DE1-SoC's physical pins.
-
-//controls:
-//   KEY[3]     move the cursor one column right (h wraps back to a)
-//   KEY[2]     move the cursor one row up (row 8 wraps back to row 1)
-//   KEY[1]     confirm: select a piece / move it to the cursor / cancel on the same square
-//   KEY[0]     reset the board (pressed = reset)
-//   promotion: KEY[3] next piece (queen, rook, bishop, knight), KEY[1] confirm, KEY[2] cancel the move
-//
-//display:
-//   HEX5 HEX4  cursor square, for example "E2"
-//   HEX3 HEX2  selected square (blank when nothing is selected)
-//   HEX1 HEX0  "CH" = side to move is in check, "P" + q/r/b/n = choosing the promotion piece
-//   HEX3-HEX0  after the game ends: "nAtE" checkmate, "StAL" stalemate,
-//              "dr50" draw by the 50-move rule, "drIn" draw by insufficient material
-//   LEDR[3:0]  piece on the cursor square: {colour, type}
-//   LEDR[4]    reset is active
-//   LEDR[5]    a piece is selected
-//   LEDR[6]    the selected piece may move to the cursor square
-//   LEDR[7]    game over
-//   LEDR[8]    winner (0 = white, 1 = black), valid after checkmate
-//   LEDR[9]    side to move (0 = white)
+// chess.v   (Quartus top-level entity with full VGA board & piece rendering)
 module chess #(
-    parameter DEBOUNCE_BITS = 20   // made small in simulation so button presses are quick
+    parameter DEBOUNCE_BITS = 20   
 ) (
     input  wire        CLOCK_50,   // 50 MHz clock on the board
     input  wire [3:0]  KEY,        // push buttons (active low)
-    input  wire [9:0]  SW,         // not used at the moment
+    input  wire [9:0]  SW,         // switches
     output wire [9:0]  LEDR,
-    output wire [6:0]  HEX0, HEX1, HEX2, HEX3, HEX4, HEX5   // 7-segment displays (active low)
+    output wire [6:0]  HEX0, HEX1, HEX2, HEX3, HEX4, HEX5,   // 7-segment displays
+    // VGA physical outputs
+    output wire [7:0]  VGA_R,
+    output wire [7:0]  VGA_G,
+    output wire [7:0]  VGA_B,
+    output wire        VGA_HS,
+    output wire        VGA_VS,
+    output wire        VGA_BLANK_N,
+    output wire        VGA_SYNC_N,
+    output wire        VGA_CLK
 );
 
     wire board_reset;
@@ -62,7 +48,6 @@ module chess #(
     wire [2:0]   new_en_passant_file;
     wire [7:0]   new_halfmove_clock;
 
-    // Game status. legal_targets is not shown anywhere yet; it is for the VGA highlight later.
     wire [5:0]   cursor_square;
     wire         piece_selected;
     wire [5:0]   selected_square;
@@ -79,7 +64,7 @@ module chess #(
 
     chess_board board (
         .clock(CLOCK_50),
-        .reset(board_reset),  // synchronized release; board reset remains synchronous
+        .reset(board_reset),
 
         .write_square_enable(write_square_enable),
         .write_square_index(write_square_index),
@@ -91,7 +76,6 @@ module chess #(
         .new_en_passant_file(new_en_passant_file),
         .new_halfmove_clock(new_halfmove_clock),
 
-        //the cursor chooses the square, board tells us the piece on it.
         .read_square_index(cursor_square),
         .read_square_piece(piece_on_cursor_square),
 
@@ -142,18 +126,201 @@ module chess #(
         .busy()
     );
 
+// ==========================================
+    // VGA BOARD & PIECE RENDERER  (30x30 visible pixels per square)
+    // ==========================================
+    // Each sprite ROM is 32x32 with a 1-pixel border (rows/cols 0 and 31).
+    // We skip the border and read only sprite pixels 1..30, so every square
+    // is 30x30 on screen and the whole board is 240x240.
+    localparam [8:0] BOARD_X_OFFSET = 9'd40;   // (320 - 240) / 2, centers the board
+    localparam [7:0] BOARD_Y_OFFSET = 8'd0;    // 8 * 30 = 240 rows = full height
+
+    reg [4:0] px;         // 0..29  pixel x inside the current square
+    reg [4:0] py;         // 0..29  pixel y inside the current square
+    reg [2:0] file_cnt;   // 0..7   square column (a..h)
+    reg [2:0] row_cnt;    // 0..7   square row on screen, 0 = top
+    reg [7:0] scan_x;     // 0..239 pixel x within the board
+    reg [7:0] scan_y;     // 0..239 pixel y within the board
+
+    always @(posedge CLOCK_50) begin
+        if (board_reset) begin
+            px       <= 5'd0;
+            py       <= 5'd0;
+            file_cnt <= 3'd0;
+            row_cnt  <= 3'd0;
+            scan_x   <= 8'd0;
+            scan_y   <= 8'd0;
+        end else begin
+            // ---- x direction ----
+            if (px == 5'd29) begin
+                px <= 5'd0;
+                if (file_cnt == 3'd7) file_cnt <= 3'd0;
+                else                  file_cnt <= file_cnt + 3'd1;
+            end else begin
+                px <= px + 5'd1;
+            end
+
+            if (scan_x == 8'd239) scan_x <= 8'd0;
+            else                  scan_x <= scan_x + 8'd1;
+
+            // ---- y direction: advance once per finished scanline ----
+            if (scan_x == 8'd239) begin
+                if (py == 5'd29) begin
+                    py <= 5'd0;
+                    if (row_cnt == 3'd7) row_cnt <= 3'd0;
+                    else                 row_cnt <= row_cnt + 3'd1;
+                end else begin
+                    py <= py + 5'd1;
+                end
+
+                if (scan_y == 8'd239) scan_y <= 8'd0;
+                else                  scan_y <= scan_y + 8'd1;
+            end
+        end
+    end
+
+    wire [2:0] board_file = file_cnt;
+    wire [2:0] board_rank = 3'd7 - row_cnt;      // White at the bottom
+
+    // +1 skips the border: sprite rows/cols 1..30 are used
+    wire [4:0] rom_x       = px + 5'd1;
+    wire [4:0] rom_y       = py + 5'd1;
+    wire [9:0] rom_address = {rom_y, rom_x};
+
+    wire is_light_sq = board_file[0] ^ board_rank[0];
+
+    wire [5:0] sq_index      = {board_rank, board_file};
+    wire [3:0] current_piece = all_squares_flat[sq_index * 4 +: 4];
+
+    // 2-cycle pipeline delay registers for the registered ROM output
+    reg [3:0] piece_d1, piece_d2;
+    reg       light_d1, light_d2;
+    reg [8:0] vga_x_d1, vga_x_d2;
+    reg [7:0] vga_y_d1, vga_y_d2;
+    reg       write_d1, write_d2;
+
+    always @(posedge CLOCK_50) begin
+        if (board_reset) begin
+            piece_d1 <= 4'd0; piece_d2 <= 4'd0;
+            light_d1 <= 1'b0; light_d2 <= 1'b0;
+            vga_x_d1 <= 9'd0; vga_x_d2 <= 9'd0;
+            vga_y_d1 <= 8'd0; vga_y_d2 <= 8'd0;
+            write_d1 <= 1'b0; write_d2 <= 1'b0;
+        end else begin
+            piece_d1 <= current_piece;
+            piece_d2 <= piece_d1;
+
+            light_d1 <= is_light_sq;
+            light_d2 <= light_d1;
+
+            vga_x_d1 <= {1'b0, scan_x} + BOARD_X_OFFSET;
+            vga_x_d2 <= vga_x_d1;
+
+            vga_y_d1 <= scan_y + BOARD_Y_OFFSET;
+            vga_y_d2 <= vga_y_d1;
+
+            write_d1 <= 1'b1;
+            write_d2 <= write_d1;
+        end
+    end
+// --- Instantiate all 26 Piece & Square ROMs ---
+    wire [8:0] col_eg,  col_et;
+    wire [8:0] col_wpg, col_wpt, col_bpg, col_bpt;
+    wire [8:0] col_wrg, col_wrt, col_brg, col_brt;
+    wire [8:0] col_wbg, col_wbt, col_bbg, col_bbt;
+    wire [8:0] col_wng, col_wnt, col_bng, col_bnt;
+    wire [8:0] col_wqg, col_wqt, col_bqg, col_bqt;
+    wire [8:0] col_wkg, col_wkt, col_bkg, col_bkt;
+
+    rom_eg  u_rom_eg  (.address(rom_address), .clock(CLOCK_50), .q(col_eg));
+    rom_et  u_rom_et  (.address(rom_address), .clock(CLOCK_50), .q(col_et));
+
+    rom_wpg u_rom_wpg (.address(rom_address), .clock(CLOCK_50), .q(col_wpg));
+    rom_wpt u_rom_wpt (.address(rom_address), .clock(CLOCK_50), .q(col_wpt));
+    rom_bpg u_rom_bpg (.address(rom_address), .clock(CLOCK_50), .q(col_bpg));
+    rom_bpt u_rom_bpt (.address(rom_address), .clock(CLOCK_50), .q(col_bpt));
+
+    rom_wrg u_rom_wrg (.address(rom_address), .clock(CLOCK_50), .q(col_wrg));
+    rom_wrt u_rom_wrt (.address(rom_address), .clock(CLOCK_50), .q(col_wrt));
+    rom_brg u_rom_brg (.address(rom_address), .clock(CLOCK_50), .q(col_brg));
+    rom_brt u_rom_brt (.address(rom_address), .clock(CLOCK_50), .q(col_brt));
+
+    rom_wbg u_rom_wbg (.address(rom_address), .clock(CLOCK_50), .q(col_wbg));
+    rom_wbt u_rom_wbt (.address(rom_address), .clock(CLOCK_50), .q(col_wbt));
+    rom_bbg u_rom_bbg (.address(rom_address), .clock(CLOCK_50), .q(col_bbg));
+    rom_bbt u_rom_bbt (.address(rom_address), .clock(CLOCK_50), .q(col_bbt));
+
+    rom_wng u_rom_wng (.address(rom_address), .clock(CLOCK_50), .q(col_wng));
+    rom_wnt u_rom_wnt (.address(rom_address), .clock(CLOCK_50), .q(col_wnt));
+    rom_bng u_rom_bng (.address(rom_address), .clock(CLOCK_50), .q(col_bng));
+    rom_bnt u_rom_bnt (.address(rom_address), .clock(CLOCK_50), .q(col_bnt));
+
+    rom_wqg u_rom_wqg (.address(rom_address), .clock(CLOCK_50), .q(col_wqg));
+    rom_wqt u_rom_wqt (.address(rom_address), .clock(CLOCK_50), .q(col_wqt));
+    rom_bqg u_rom_bqg (.address(rom_address), .clock(CLOCK_50), .q(col_bqg));
+    rom_bqt u_rom_bqt (.address(rom_address), .clock(CLOCK_50), .q(col_bqt));
+
+    rom_wkg u_rom_wkg (.address(rom_address), .clock(CLOCK_50), .q(col_wkg));
+    rom_wkt u_rom_wkt (.address(rom_address), .clock(CLOCK_50), .q(col_wkt));
+    rom_bkg u_rom_bkg (.address(rom_address), .clock(CLOCK_50), .q(col_bkg));
+    rom_bkt u_rom_bkt (.address(rom_address), .clock(CLOCK_50), .q(col_bkt));
+
+    // --- Multiplexer selecting the right sprite pixel ---
+    reg [8:0] selected_pixel_color;
+    always @(*) begin
+        case (piece_d2)
+            4'b0001: selected_pixel_color = light_d2 ? col_wpt : col_wpg; // White Pawn
+            4'b0100: selected_pixel_color = light_d2 ? col_wrt : col_wrg; // White Rook
+            4'b0011: selected_pixel_color = light_d2 ? col_wbt : col_wbg; // White Bishop
+            4'b0010: selected_pixel_color = light_d2 ? col_wnt : col_wng; // White Knight
+            4'b0101: selected_pixel_color = light_d2 ? col_wqt : col_wqg; // White Queen
+            4'b0110: selected_pixel_color = light_d2 ? col_wkt : col_wkg; // White King
+
+            4'b1001: selected_pixel_color = light_d2 ? col_bpt : col_bpg; // Black Pawn
+            4'b1100: selected_pixel_color = light_d2 ? col_brt : col_brg; // Black Rook
+            4'b1011: selected_pixel_color = light_d2 ? col_bbt : col_bbg; // Black Bishop
+            4'b1010: selected_pixel_color = light_d2 ? col_bnt : col_bng; // Black Knight
+            4'b1101: selected_pixel_color = light_d2 ? col_bqt : col_bqg; // Black Queen
+            4'b1110: selected_pixel_color = light_d2 ? col_bkt : col_bkg; // Black King
+
+            default: selected_pixel_color = light_d2 ? col_et  : col_eg;  // Empty Square
+        endcase
+    end
+
+
+    // Instantiate VGA Adapter
+    vga_adapter display_adapter (
+        .resetn(~board_reset),
+        .clock(CLOCK_50),
+        .color(selected_pixel_color),
+        .x(vga_x_d2),
+        .y({1'b0, vga_y_d2}),
+        .write(write_d2),
+        .VGA_R(VGA_R),
+        .VGA_G(VGA_G),
+        .VGA_B(VGA_B),
+        .VGA_HS(VGA_HS),
+        .VGA_VS(VGA_VS),
+        .VGA_BLANK_N(VGA_BLANK_N),
+        .VGA_SYNC_N(VGA_SYNC_N),
+        .VGA_CLK(VGA_CLK)
+    );
+    defparam display_adapter.RESOLUTION  = "320x240";
+    defparam display_adapter.COLOR_DEPTH = 9;
+
+    // ==========================================
+    // LED & 7-SEGMENT ASSIGNMENTS
+    // ==========================================
     assign LEDR[3:0] = piece_on_cursor_square;
-    assign LEDR[4]   = board_reset;             // reset active indicator
+    assign LEDR[4]   = board_reset;
     assign LEDR[5]   = piece_selected;
     assign LEDR[6]   = move_legal;
     assign LEDR[7]   = game_over;
     assign LEDR[8]   = winner;
     assign LEDR[9]   = side_to_move;
 
-    // ---- 7-segment displays: segments are {g,f,e,d,c,b,a}, 0 = lit ----
     localparam [6:0] SEGMENTS_BLANK = 7'b1111111;
 
-    // Column 0-7 shown as A b C d E F G H.
     function [6:0] file_letter_segments;
         input [2:0] file_column;
         begin
@@ -170,7 +337,6 @@ module chess #(
         end
     endfunction
 
-    // Row 0-7 shown as 1-8.
     function [6:0] rank_digit_segments;
         input [2:0] rank_row;
         begin
@@ -187,29 +353,26 @@ module chess #(
         end
     endfunction
 
-    // Letters that the 7-segment displays can show.
     localparam [6:0] SEGMENTS_A = 7'b0001000;
     localparam [6:0] SEGMENTS_b = 7'b0000011;
     localparam [6:0] SEGMENTS_C = 7'b1000110;
     localparam [6:0] SEGMENTS_d = 7'b0100001;
     localparam [6:0] SEGMENTS_E = 7'b0000110;
     localparam [6:0] SEGMENTS_H = 7'b0001001;
-    localparam [6:0] SEGMENTS_I = 7'b1001111;   // left segments, so it does not look like a 1
+    localparam [6:0] SEGMENTS_I = 7'b1001111;   
     localparam [6:0] SEGMENTS_L = 7'b1000111;
     localparam [6:0] SEGMENTS_n = 7'b0101011;
     localparam [6:0] SEGMENTS_P = 7'b0001100;
     localparam [6:0] SEGMENTS_q = 7'b0011000;
     localparam [6:0] SEGMENTS_r = 7'b0101111;
-    localparam [6:0] SEGMENTS_S = 7'b0010010;   // also the digit 5
+    localparam [6:0] SEGMENTS_S = 7'b0010010;   
     localparam [6:0] SEGMENTS_t = 7'b0000111;
     localparam [6:0] SEGMENTS_0 = 7'b1000000;
 
-    // Same codes as chess_game.
     localparam [2:0] RESULT_CHECKMATE    = 3'd1;
     localparam [2:0] RESULT_STALEMATE    = 3'd2;
     localparam [2:0] RESULT_FIFTY_MOVES  = 3'd3;
 
-    // Promotion piece letter: 0 queen, 1 rook, 2 bishop, 3 knight.
     reg [6:0] promotion_letter;
     always @(*) begin
         case (promotion_choice)
@@ -220,18 +383,16 @@ module chess #(
         endcase
     end
 
-    // Four-letter result word on HEX3..HEX0 once the game is over.
     reg [27:0] result_word;
     always @(*) begin
         case (game_result)
-            RESULT_CHECKMATE:   result_word = {SEGMENTS_n, SEGMENTS_A, SEGMENTS_t, SEGMENTS_E};   // "nAtE"
-            RESULT_STALEMATE:   result_word = {SEGMENTS_S, SEGMENTS_t, SEGMENTS_A, SEGMENTS_L};   // "StAL"
-            RESULT_FIFTY_MOVES: result_word = {SEGMENTS_d, SEGMENTS_r, SEGMENTS_S, SEGMENTS_0};   // "dr50"
-            default:            result_word = {SEGMENTS_d, SEGMENTS_r, SEGMENTS_I, SEGMENTS_n};   // "drIn"
+            RESULT_CHECKMATE:   result_word = {SEGMENTS_n, SEGMENTS_A, SEGMENTS_t, SEGMENTS_E};   
+            RESULT_STALEMATE:   result_word = {SEGMENTS_S, SEGMENTS_t, SEGMENTS_A, SEGMENTS_L};   
+            RESULT_FIFTY_MOVES: result_word = {SEGMENTS_d, SEGMENTS_r, SEGMENTS_S, SEGMENTS_0};   
+            default:            result_word = {SEGMENTS_d, SEGMENTS_r, SEGMENTS_I, SEGMENTS_n};   
         endcase
     end
 
-    // Two-letter status on HEX1 HEX0 while the game is running.
     wire [13:0] status_word = promotion_pending ? {SEGMENTS_P, promotion_letter} :
                               in_check          ? {SEGMENTS_C, SEGMENTS_H} :
                                                   {SEGMENTS_BLANK, SEGMENTS_BLANK};
