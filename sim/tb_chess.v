@@ -46,6 +46,10 @@ module tb_chess();
         @(negedge CLOCK_50); KEY[0] = 1;
         repeat (3) @(posedge CLOCK_50);
 
+        // Mode menu ("PUP" on HEX5-HEX3): KEY[1] starts a two-player game.
+        press(1);
+        repeat (1200) @(negedge CLOCK_50);        // the start position is analysed (game-end search)
+
         // Move the cursor from a1 to e2, select the pawn, go up to e4, confirm.
         repeat (4) press(3);                      // a1 -> e1
         press(2);                                 // e1 -> e2

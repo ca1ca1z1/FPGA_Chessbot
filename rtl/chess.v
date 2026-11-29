@@ -1,10 +1,46 @@
+<<<<<<< HEAD
 // chess.v   (Quartus top-level entity with full VGA board & piece rendering)
+=======
+// chess.v   (Quartus top-level entity)
+//
+//to connects chess_board to the DE1-SoC's physical pins.
+
+//controls:
+//   after reset: choose the mode, KEY[3] next ("PUP" two players, "PUE1St" play white
+//              against the bot, "PUE2nd" play black against the bot), KEY[1] start
+//   KEY[3]     move the cursor one column right (h wraps back to a)
+//   KEY[2]     move the cursor one row up (row 8 wraps back to row 1)
+//   KEY[1]     confirm: select a piece / move it to the cursor / cancel on the same square
+//   KEY[0]     reset the board (pressed = reset)
+//   promotion: KEY[3] next piece (queen, rook, bishop, knight), KEY[1] confirm, KEY[2] cancel the move
+//
+//display:
+//   HEX5 HEX4  cursor square, for example "E2"
+//   HEX3 HEX2  selected square (blank when nothing is selected)
+//   HEX1 HEX0  "CH" = side to move is in check, "P" + q/r/b/n = choosing the promotion piece,
+//              "AI" = the bot is thinking, "Er" = the bot failed (a person must move for it)
+//   HEX3-HEX0  after the bot moved and nothing is selected: the bot's move, for example "E7E5"
+//   HEX5-HEX0  while choosing the mode: "PUP   ", "PUE1St" or "PUE2nd" (U stands for V)
+//   HEX3-HEX0  after the game ends: "nAtE" checkmate, "StAL" stalemate,
+//              "dr50" draw by the 50-move rule, "drIn" draw by insufficient material
+//   LEDR[3:0]  piece on the cursor square: {colour, type}
+//   LEDR[4]    reset is active
+//   LEDR[5]    a piece is selected
+//   LEDR[6]    the selected piece may move to the cursor square
+//   LEDR[7]    game over
+//   LEDR[8]    winner (0 = white, 1 = black), valid after checkmate
+//   LEDR[9]    side to move (0 = white)
+>>>>>>> e2e49f8016a31c34b75c2e6372ef2d7a1c0ae241
 module chess #(
     parameter DEBOUNCE_BITS = 20   
 ) (
     input  wire        CLOCK_50,   // 50 MHz clock on the board
     input  wire [3:0]  KEY,        // push buttons (active low)
+<<<<<<< HEAD
     input  wire [9:0]  SW,         // switches
+=======
+    input  wire [9:0]  SW,         // SW[2:0] = bot search depth (not used by the v1.2.0 part 1 bot)
+>>>>>>> e2e49f8016a31c34b75c2e6372ef2d7a1c0ae241
     output wire [9:0]  LEDR,
     output wire [6:0]  HEX0, HEX1, HEX2, HEX3, HEX4, HEX5,   // 7-segment displays
     // VGA physical outputs
@@ -59,6 +95,21 @@ module chess #(
     wire         game_over;
     wire         winner;
     wire [2:0]   game_result;
+
+    // Mode and bot.
+    wire         mode_selecting;
+    wire [1:0]   game_mode;
+    wire [5:0]   last_move_from;
+    wire [5:0]   last_move_to;
+    wire         last_move_by_bot;
+    wire         bot_start;
+    wire         bot_thinking;
+    wire         bot_error;
+    wire         bot_done;
+    wire         bot_move_found;
+    wire [5:0]   bot_move_from;
+    wire [5:0]   bot_move_to;
+    wire [1:0]   bot_move_promotion;
 
     wire [3:0]   piece_on_cursor_square;
 
@@ -123,7 +174,42 @@ module chess #(
         .game_over(game_over),
         .winner(winner),
         .game_result(game_result),
-        .busy()
+        .busy(),
+
+        .mode_selecting(mode_selecting),
+        .game_mode(game_mode),
+        .last_move_from(last_move_from),
+        .last_move_to(last_move_to),
+        .last_move_by_bot(last_move_by_bot),
+        .bot_start(bot_start),
+        .bot_thinking(bot_thinking),
+        .bot_error(bot_error),
+        .bot_done(bot_done),
+        .bot_move_found(bot_move_found),
+        .bot_move_from(bot_move_from),
+        .bot_move_to(bot_move_to),
+        .bot_move_promotion(bot_move_promotion)
+    );
+
+    // The computer player. It reads the same board as the game.
+    chess_bot bot (
+        .clock(CLOCK_50),
+        .reset(board_reset),
+        .start(bot_start),
+        .search_depth(SW[2:0]),
+        .all_squares_flat(all_squares_flat),
+        .side_to_move(side_to_move),
+        .castling_rights(castling_rights),
+        .en_passant_available(en_passant_available),
+        .en_passant_file(en_passant_file),
+        .halfmove_clock(halfmove_clock),
+        .busy(),
+        .done(bot_done),
+        .move_found(bot_move_found),
+        .move_from(bot_move_from),
+        .move_to(bot_move_to),
+        .move_promotion(bot_move_promotion),
+        .move_score()
     );
 
 // ==========================================
@@ -368,7 +454,16 @@ module chess #(
     localparam [6:0] SEGMENTS_S = 7'b0010010;   
     localparam [6:0] SEGMENTS_t = 7'b0000111;
     localparam [6:0] SEGMENTS_0 = 7'b1000000;
+    localparam [6:0] SEGMENTS_U = 7'b1000001;   // stands for V in "PUP" / "PUE"
+    localparam [6:0] SEGMENTS_1 = 7'b1111001;
+    localparam [6:0] SEGMENTS_2 = 7'b0100100;
 
+<<<<<<< HEAD
+=======
+    // Same codes as chess_game.
+    localparam [1:0] MODE_PVP         = 2'd0;
+    localparam [1:0] MODE_HUMAN_WHITE = 2'd1;
+>>>>>>> e2e49f8016a31c34b75c2e6372ef2d7a1c0ae241
     localparam [2:0] RESULT_CHECKMATE    = 3'd1;
     localparam [2:0] RESULT_STALEMATE    = 3'd2;
     localparam [2:0] RESULT_FIFTY_MOVES  = 3'd3;
@@ -393,17 +488,46 @@ module chess #(
         endcase
     end
 
+<<<<<<< HEAD
+=======
+    // Six-letter mode word on HEX5..HEX0 while choosing the mode.
+    reg [41:0] mode_word;
+    always @(*) begin
+        case (game_mode)
+            MODE_PVP:         mode_word = {SEGMENTS_P, SEGMENTS_U, SEGMENTS_P,
+                                           SEGMENTS_BLANK, SEGMENTS_BLANK, SEGMENTS_BLANK};   // "PUP   "
+            MODE_HUMAN_WHITE: mode_word = {SEGMENTS_P, SEGMENTS_U, SEGMENTS_E,
+                                           SEGMENTS_1, SEGMENTS_S, SEGMENTS_t};               // "PUE1St"
+            default:          mode_word = {SEGMENTS_P, SEGMENTS_U, SEGMENTS_E,
+                                           SEGMENTS_2, SEGMENTS_n, SEGMENTS_d};               // "PUE2nd"
+        endcase
+    end
+
+    // The bot's last move is shown while nothing is selected.
+    wire show_bot_move = last_move_by_bot && !piece_selected;
+
+    // Two-letter status on HEX1 HEX0 while the game is running.
+>>>>>>> e2e49f8016a31c34b75c2e6372ef2d7a1c0ae241
     wire [13:0] status_word = promotion_pending ? {SEGMENTS_P, promotion_letter} :
+                              bot_error         ? {SEGMENTS_E, SEGMENTS_r} :
+                              bot_thinking      ? {SEGMENTS_A, SEGMENTS_I} :
+                              show_bot_move     ? {file_letter_segments(last_move_to[2:0]),
+                                                   rank_digit_segments(last_move_to[5:3])} :
                               in_check          ? {SEGMENTS_C, SEGMENTS_H} :
                                                   {SEGMENTS_BLANK, SEGMENTS_BLANK};
 
-    assign HEX5 = file_letter_segments(cursor_square[2:0]);
-    assign HEX4 = rank_digit_segments(cursor_square[5:3]);
-    assign HEX3 = game_over      ? result_word[27:21] :
-                  piece_selected ? file_letter_segments(selected_square[2:0]) : SEGMENTS_BLANK;
-    assign HEX2 = game_over      ? result_word[20:14] :
-                  piece_selected ? rank_digit_segments(selected_square[5:3])  : SEGMENTS_BLANK;
-    assign HEX1 = game_over      ? result_word[13:7]  : status_word[13:7];
-    assign HEX0 = game_over      ? result_word[6:0]   : status_word[6:0];
+    // HEX3 HEX2: the selected square, or where the bot's last move came from.
+    wire [13:0] square_word = piece_selected ? {file_letter_segments(selected_square[2:0]),
+                                                rank_digit_segments(selected_square[5:3])} :
+                              show_bot_move  ? {file_letter_segments(last_move_from[2:0]),
+                                                rank_digit_segments(last_move_from[5:3])} :
+                                               {SEGMENTS_BLANK, SEGMENTS_BLANK};
+
+    assign HEX5 = mode_selecting ? mode_word[41:35] : file_letter_segments(cursor_square[2:0]);
+    assign HEX4 = mode_selecting ? mode_word[34:28] : rank_digit_segments(cursor_square[5:3]);
+    assign HEX3 = mode_selecting ? mode_word[27:21] : game_over ? result_word[27:21] : square_word[13:7];
+    assign HEX2 = mode_selecting ? mode_word[20:14] : game_over ? result_word[20:14] : square_word[6:0];
+    assign HEX1 = mode_selecting ? mode_word[13:7]  : game_over ? result_word[13:7]  : status_word[13:7];
+    assign HEX0 = mode_selecting ? mode_word[6:0]   : game_over ? result_word[6:0]   : status_word[6:0];
 
 endmodule
