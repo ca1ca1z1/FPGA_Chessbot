@@ -1,19 +1,19 @@
 // tb_bot.v
-// Self-checking test for v1.2.0 part 1: game modes and the baseline bot.
+// Self-checking test for v1.2.0 part 1: game modes and the bot.
 //
-// Part A: apply_move and evaluate on their own. Random games are played on the
-//         reference model (chess_reference.vh); in every position, every legal
-//         move is given to apply_move and the result is compared with the
-//         reference (all squares and the game info). evaluate is compared with a
-//         separately written reference score of the position after the move.
+// Part A: apply_move on its own. Random games are played on the reference model
+//         (chess_reference.vh); in every position, every legal move is given to
+//         apply_move and the result is compared with the reference (all squares
+//         and the game info).
 // Part B: hand-made positions through chess_board + chess_game + chess_bot:
 //         the mode menu, the bot moving first as white, capturing a hanging
 //         queen, promoting to a queen.
 // Part C: whole games against the bot, both colours. The player side makes
 //         random legal moves with the button pulses. After every bot move the
 //         test checks that the move is legal and that its score is the best
-//         score over all legal moves (the baseline searches one move deep), then
-//         compares the whole game state with the reference model.
+//         score over all legal moves (the bot searches one move deep and scores
+//         with ref_eval below: material + king safety), then compares the whole
+//         game state with the reference model.
 `timescale 1ns/1ps
 
 module tb_bot;
@@ -49,7 +49,6 @@ module tb_bot;
     wire [3:0]   unit_new_castle;
     wire [2:0]   unit_new_ep_file;
     wire [7:0]   unit_new_half;
-    wire signed [15:0] unit_score;
 
     apply_move unit_move (
         .all_squares_flat(unit_board), .side_to_move(unit_side), .castling_rights(unit_castle),
@@ -59,8 +58,6 @@ module tb_bot;
         .new_castling_rights(unit_new_castle), .new_en_passant_available(unit_new_ep),
         .new_en_passant_file(unit_new_ep_file), .new_halfmove_clock(unit_new_half)
     );
-
-    evaluate unit_evaluate (.all_squares_flat(unit_new_board), .score(unit_score));
 
     // ------------------------------------------------------------------
     // Game with the bot: the same wiring as chess.v, without the buttons.
@@ -141,7 +138,7 @@ module tb_bot;
     );
 
     chess_bot bot (
-        .clock(clk), .reset(reset), .start(bot_start), .search_depth(3'd0),
+        .clock(clk), .reset(reset), .start(bot_start),
         .all_squares_flat(all_squares_flat), .side_to_move(side_to_move),
         .castling_rights(castling_rights), .en_passant_available(en_passant_available),
         .en_passant_file(en_passant_file), .halfmove_clock(halfmove_clock),
@@ -172,69 +169,31 @@ module tb_bot;
     endtask
 
     // ==================================================================
-    // Reference score, written separately from evaluate.v
+    // Reference score, written separately from chess_bot.v (the same rule):
+    //   material: pawn 100, knight 320, bishop 330, rook 500, queen 900, king 0
+    //   king safety: +30 for a king on a1 b1 g1 h1 a2 b2 g2 h2 (black: a8 b8 g8 h8 a7 b7 g7 h7)
     // ==================================================================
+    localparam KING_SAFE_BONUS = 30;
     integer material [0:6];
-    integer psq [0:6*64-1];   // (type-1)*64 + index; index 0 = a8 ... 63 = h1, as the tables are printed
-
-    task set_row;
-        input integer piece_type, rank_row_from_top, a, b, c, d, e, f, g, h;
-        integer base;
-        begin
-            base = (piece_type - 1) * 64 + rank_row_from_top * 8;
-            psq[base]   = a; psq[base+1] = b; psq[base+2] = c; psq[base+3] = d;
-            psq[base+4] = e; psq[base+5] = f; psq[base+6] = g; psq[base+7] = h;
-        end
-    endtask
 
     initial begin
         material[0] = 0; material[1] = 100; material[2] = 320; material[3] = 330;
         material[4] = 500; material[5] = 900; material[6] = 0;
-        // pawn
-        set_row(1,0,  0,  0,  0,  0,  0,  0,  0,  0); set_row(1,1, 50, 50, 50, 50, 50, 50, 50, 50);
-        set_row(1,2, 10, 10, 20, 30, 30, 20, 10, 10); set_row(1,3,  5,  5, 10, 25, 25, 10,  5,  5);
-        set_row(1,4,  0,  0,  0, 20, 20,  0,  0,  0); set_row(1,5,  5, -5,-10,  0,  0,-10, -5,  5);
-        set_row(1,6,  5, 10, 10,-20,-20, 10, 10,  5); set_row(1,7,  0,  0,  0,  0,  0,  0,  0,  0);
-        // knight
-        set_row(2,0,-50,-40,-30,-30,-30,-30,-40,-50); set_row(2,1,-40,-20,  0,  0,  0,  0,-20,-40);
-        set_row(2,2,-30,  0, 10, 15, 15, 10,  0,-30); set_row(2,3,-30,  5, 15, 20, 20, 15,  5,-30);
-        set_row(2,4,-30,  0, 15, 20, 20, 15,  0,-30); set_row(2,5,-30,  5, 10, 15, 15, 10,  5,-30);
-        set_row(2,6,-40,-20,  0,  5,  5,  0,-20,-40); set_row(2,7,-50,-40,-30,-30,-30,-30,-40,-50);
-        // bishop
-        set_row(3,0,-20,-10,-10,-10,-10,-10,-10,-20); set_row(3,1,-10,  0,  0,  0,  0,  0,  0,-10);
-        set_row(3,2,-10,  0,  5, 10, 10,  5,  0,-10); set_row(3,3,-10,  5,  5, 10, 10,  5,  5,-10);
-        set_row(3,4,-10,  0, 10, 10, 10, 10,  0,-10); set_row(3,5,-10, 10, 10, 10, 10, 10, 10,-10);
-        set_row(3,6,-10,  5,  0,  0,  0,  0,  5,-10); set_row(3,7,-20,-10,-10,-10,-10,-10,-10,-20);
-        // rook
-        set_row(4,0,  0,  0,  0,  0,  0,  0,  0,  0); set_row(4,1,  5, 10, 10, 10, 10, 10, 10,  5);
-        set_row(4,2, -5,  0,  0,  0,  0,  0,  0, -5); set_row(4,3, -5,  0,  0,  0,  0,  0,  0, -5);
-        set_row(4,4, -5,  0,  0,  0,  0,  0,  0, -5); set_row(4,5, -5,  0,  0,  0,  0,  0,  0, -5);
-        set_row(4,6, -5,  0,  0,  0,  0,  0,  0, -5); set_row(4,7,  0,  0,  0,  5,  5,  0,  0,  0);
-        // queen
-        set_row(5,0,-20,-10,-10, -5, -5,-10,-10,-20); set_row(5,1,-10,  0,  0,  0,  0,  0,  0,-10);
-        set_row(5,2,-10,  0,  5,  5,  5,  5,  0,-10); set_row(5,3, -5,  0,  5,  5,  5,  5,  0, -5);
-        set_row(5,4,  0,  0,  5,  5,  5,  5,  0, -5); set_row(5,5,-10,  5,  5,  5,  5,  5,  0,-10);
-        set_row(5,6,-10,  0,  5,  0,  0,  0,  0,-10); set_row(5,7,-20,-10,-10, -5, -5,-10,-10,-20);
-        // king
-        set_row(6,0,-30,-40,-40,-50,-50,-40,-40,-30); set_row(6,1,-30,-40,-40,-50,-50,-40,-40,-30);
-        set_row(6,2,-30,-40,-40,-50,-50,-40,-40,-30); set_row(6,3,-30,-40,-40,-50,-50,-40,-40,-30);
-        set_row(6,4,-20,-30,-30,-40,-40,-30,-30,-20); set_row(6,5,-10,-20,-20,-20,-20,-20,-20,-10);
-        set_row(6,6, 20, 20,  0,  0,  0,  0, 20, 20); set_row(6,7, 20, 30, 10,  0,  0, 10, 30, 20);
     end
 
     // Score of the reference board rb, > 0 good for white.
     function integer ref_eval;
         input dummy;
-        integer sq, row, col, t, index, value, total;
+        integer sq, col, own_rank, t, value, total;
         begin
             total = 0;
             for (sq = 0; sq < 64; sq = sq + 1) begin
                 t = rb[sq][2:0];
                 if (t != 0) begin
-                    row = sq / 8; col = sq % 8;
-                    // White looks at the printed table with rank 1 at the bottom; black sees it mirrored.
-                    index = rb[sq][3] ? row * 8 + col : (7 - row) * 8 + col;
-                    value = material[t] + psq[(t - 1) * 64 + index];
+                    col      = sq % 8;
+                    own_rank = rb[sq][3] ? 7 - sq / 8 : sq / 8;   // 0 = the piece's own back rank
+                    value    = material[t];
+                    if (t == 6 && own_rank <= 1 && (col <= 1 || col >= 6)) value = value + KING_SAFE_BONUS;
                     total = rb[sq][3] ? total - value : total + value;
                 end
             end
@@ -368,7 +327,7 @@ module tb_bot;
             best_score = -100000; chosen_score = -100000; found = 0;
             for (k = 0; k < list_count; k = k + 1) begin
                 ref_save;
-                ref_make(list_from[k], list_to[k], 5);               // the baseline always takes a queen
+                ref_make(list_from[k], list_to[k], 5);               // the bot always takes a queen
                 move_score_k = r_side ? ref_eval(0) : -ref_eval(0);  // r_side is now the opponent of the bot
                 ref_restore;
                 if (move_score_k > best_score) best_score = move_score_k;
@@ -430,7 +389,7 @@ module tb_bot;
         seed = SEED;
         bot_moves = 0;
 
-        // ---------------- Part A: apply_move and evaluate ----------------
+        // ---------------- Part A: apply_move ----------------
         unit_moves = 0;
         for (game_number = 0; game_number < UNIT_GAMES; game_number = game_number + 1) begin
             for (sq = 0; sq < 64; sq = sq + 1) rb[sq] = 0;
@@ -458,8 +417,6 @@ module tb_bot;
                     check(unit_new_ep === r_ep,           "apply_move: en passant flag");
                     if (r_ep) check(unit_new_ep_file === r_ep_file, "apply_move: en passant file");
                     check(unit_new_half === r_half,       "apply_move: half-move clock");
-                    if (unit_score != ref_eval(0)) $display("  evaluate %0d, reference %0d", unit_score, ref_eval(0));
-                    check(unit_score == ref_eval(0),      "evaluate matches the reference score");
                     ref_restore;
                     unit_moves = unit_moves + 1;
                 end
@@ -471,7 +428,7 @@ module tb_bot;
                 ref_generate;
             end
         end
-        $display("Part A done: apply_move and evaluate checked on %0d moves", unit_moves);
+        $display("Part A done: apply_move checked on %0d moves", unit_moves);
 
         // ---------------- Part B: modes and hand-made positions ----------------
         // Mode menu: KEY3 cycles two players -> play white -> play black -> two players.
@@ -538,7 +495,7 @@ module tb_bot;
         $display("  longest bot think: %0d clocks (%0d us at 50 MHz)", max_think_clocks, max_think_clocks / 50);
 
         passed = 1;
-        $display("PASS tb_bot: modes, apply_move, evaluate and the baseline bot");
+        $display("PASS tb_bot: modes, apply_move and the bot");
         $finish;
     end
 

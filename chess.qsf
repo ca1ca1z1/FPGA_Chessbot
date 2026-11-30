@@ -94,7 +94,6 @@ set_global_assignment -name VERILOG_FILE rtl/attack_map.v
 set_global_assignment -name VERILOG_FILE rtl/move_validator.v
 set_global_assignment -name VERILOG_FILE rtl/position_info.v
 set_global_assignment -name VERILOG_FILE rtl/apply_move.v
-set_global_assignment -name VERILOG_FILE rtl/evaluate.v
 set_global_assignment -name VERILOG_FILE rtl/chess_bot.v
 set_global_assignment -name VERILOG_FILE rtl/ps2_controller.v
 set_global_assignment -name VERILOG_FILE rtl/mouse_decoder.v
